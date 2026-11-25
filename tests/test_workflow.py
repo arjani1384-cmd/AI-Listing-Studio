@@ -1,0 +1,131 @@
+import json
+import os
+from io import BytesIO
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from backend import images, listings, main
+
+CLIENT = TestClient(main.app)
+DETAILS = {"category": "هدفون", "model": "مدل الف", "condition": "used"}
+LISTING = {"title": "هدفون دست‌دوم", "description": "یک هدفون دست‌دوم برای فروش عرضه می‌شود."}
+PRICE = {"min_toman": 1000, "max_toman": 2000, "confidence": "low", "basis": "وضعیت کالا"}
+SAMPLE = Path(__file__).resolve().parents[1] / "web" / "public" / "sample-headphones.jpg"
+
+
+def upload(data=None, path="/api/listings", details=DETAILS):
+    return CLIENT.post(
+        path,
+        files={"image": ("product.jpg", SAMPLE.read_bytes() if data is None else data)},
+        data={"details": json.dumps(details)},
+    )
+
+
+@pytest.mark.parametrize("kind", ["JPEG", "PNG", "WEBP"])
+def test_supported_formats_and_demo(monkeypatch, kind):
+    monkeypatch.setenv("AI_PROVIDER", "demo")
+    image = Image.new("RGB", (48, 32), "red")
+    response = upload(images.encode(image, kind))
+    assert response.status_code == 200
+    assert response.json()["demo"]
+    assert response.json()["price_status"] == "unavailable"
+    assert "دست‌دوم" in response.json()["description"]
+
+
+@pytest.mark.parametrize("data", [b"", b"not an image"])
+def test_invalid_upload_rejected(data):
+    assert upload(data).status_code == 422
+
+
+def test_upload_limit():
+    assert upload(b"x" * (images.MAX_BYTES + 1)).status_code == 413
+
+
+def test_no_key_does_not_send(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    assert CLIENT.get("/api/status").json() == {"mode": "groq", "ready": False}
+    assert upload().status_code == 503
+
+
+def test_groq_packet_and_valid_price(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test-only")
+    original_client = httpx.Client
+
+    def handle(request):
+        payload = json.loads(request.content)
+        assert request.headers["Authorization"] == "Bearer test-only"
+        assert request.url.host == "api.groq.com"
+        assert payload["response_format"] == {"type": "json_object"}
+        assert payload["messages"][1]["content"][1]["image_url"]["url"].startswith(
+            "data:image/jpeg;base64,"
+        )
+        content = json.dumps({**LISTING, "price": PRICE})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(
+        listings.httpx,
+        "Client",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    response = upload()
+    assert response.status_code == 200
+    assert response.json()["price"]["max_toman"] == 2000
+    assert response.json()["price_status"] == "available"
+
+
+@pytest.mark.parametrize("invalid", ["1000", 1000.0, True, 2001])
+def test_invalid_price_retains_listing(monkeypatch, invalid):
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test-only")
+
+    def fake(jpeg, seller, key, model):
+        return listings.normalize(
+            {**LISTING, "price": {**PRICE, "min_toman": invalid}},
+            seller,
+        )
+
+    monkeypatch.setattr(main, "groq_listing", fake)
+    response = upload()
+    assert response.status_code == 200
+    assert response.json()["title"] == LISTING["title"]
+    assert response.json()["price"] is None
+    assert response.json()["price_status"] == "invalid"
+
+
+def test_incomplete_seller_context_discards_price():
+    result = listings.normalize(
+        {**LISTING, "price": PRICE}, listings.Seller(category="هدفون", condition="used")
+    )
+    assert result["price_status"] == "missing_details"
+    assert result["price"] is None
+    assert "برند یا مدل کالا چیست؟" in result["questions"]
+
+
+def test_transform_limits_ai_dimensions_and_strips_metadata():
+    original = Image.new("RGB", (1900, 200), "red")
+    exif = Image.Exif()
+    exif[274] = 6
+    data = images.encode(original, "JPEG", exif=exif)
+    decoded = images.decode(data)
+    assert decoded.size == (200, 1900)
+    with Image.open(BytesIO(images.vision_jpeg(decoded))) as normalized:
+        assert max(normalized.size) == 1600
+        assert not normalized.getexif()
+
+
+@pytest.mark.skipif(os.getenv("TEST_REAL_REMBG") != "1", reason="opt-in CPU model integration")
+def test_studio_with_real_model():
+    response = upload(path="/api/studio")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    with Image.open(BytesIO(response.content)) as output:
+        assert output.size == (800, 800)
+        assert output.getpixel((0, 0)) == (245, 244, 239)
+        assert output.getbbox() is not None
+        assert len(output.getcolors(800 * 800)) > 100
