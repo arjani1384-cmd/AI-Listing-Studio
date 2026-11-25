@@ -1,0 +1,73 @@
+"""Validate uploads and produce studio images in memory."""
+
+from functools import lru_cache
+from io import BytesIO
+from threading import Lock
+
+from PIL import Image, ImageOps
+
+MAX_BYTES = 10 * 1024 * 1024
+MAX_PIXELS = 25_000_000
+FORMATS = {"JPEG", "PNG", "WEBP"}
+_session_lock = Lock()
+
+
+class ImageInputError(ValueError):
+    pass
+
+
+def decode(data: bytes) -> Image.Image:
+    if not data:
+        raise ImageInputError("فایل تصویر خالی است.")
+    if len(data) > MAX_BYTES:
+        raise ImageInputError("حجم تصویر باید حداکثر ۱۰ مگابایت باشد.")
+    try:
+        with Image.open(BytesIO(data)) as source:
+            if source.format not in FORMATS:
+                raise ImageInputError("فرمت تصویر باید JPEG، PNG یا WebP باشد.")
+            if source.width * source.height > MAX_PIXELS:
+                raise ImageInputError("ابعاد تصویر بیش از حد مجاز است.")
+            image = ImageOps.exif_transpose(source).convert("RGBA")
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ImageInputError("فایل تصویر سالم یا قابل خواندن نیست.") from exc
+    image.info.clear()
+    return image
+
+
+def encode(image: Image.Image, format: str = "PNG", **options) -> bytes:
+    buffer = BytesIO()
+    image.save(buffer, format=format, **options)
+    return buffer.getvalue()
+
+
+def vision_jpeg(image: Image.Image) -> bytes:
+    image = image.copy()
+    image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGB", image.size, "white")
+    canvas.paste(image, mask=image.getchannel("A"))
+    return encode(canvas, "JPEG", quality=86, optimize=True)
+
+
+@lru_cache(maxsize=1)
+def segmentation_session():
+    from rembg import new_session
+
+    return new_session("u2net", providers=["CPUExecutionProvider"])
+
+
+def studio_png(image: Image.Image) -> bytes:
+    from rembg import remove
+
+    image = image.copy()
+    image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+    with _session_lock:
+        session = segmentation_session()
+    subject = remove(image, session=session).convert("RGBA")
+    bounds = subject.getchannel("A").getbbox()
+    if bounds is None:
+        raise ImageInputError("سوژه در تصویر پیدا نشد. عکس واضح‌تری انتخاب کن.")
+    subject = subject.crop(bounds)
+    subject.thumbnail((640, 640), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (800, 800), "#f5f4ef")
+    canvas.alpha_composite(subject, ((800 - subject.width) // 2, (800 - subject.height) // 2))
+    return encode(canvas.convert("RGB"))

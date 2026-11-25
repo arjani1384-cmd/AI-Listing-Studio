@@ -1,0 +1,129 @@
+"""FastAPI entry point and production frontend serving."""
+
+import os
+from pathlib import Path
+from typing import Annotated
+
+import httpx
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from .images import MAX_BYTES, ImageInputError, decode, studio_png, vision_jpeg
+from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
+app = FastAPI(title="AI Listing Studio")
+
+
+def provider_settings() -> tuple[str, str, str]:
+    return (
+        os.getenv("AI_PROVIDER", "groq").strip().lower(),
+        os.getenv("GROQ_API_KEY", "").strip(),
+        os.getenv("GROQ_MODEL", "").strip() or DEFAULT_MODEL,
+    )
+
+
+async def image_bytes(image: UploadFile) -> bytes:
+    try:
+        data = await image.read(MAX_BYTES + 1)
+    finally:
+        await image.close()
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "حجم تصویر باید حداکثر ۱۰ مگابایت باشد.")
+    return data
+
+
+@app.get("/api/status")
+def status():
+    mode, key, _ = provider_settings()
+    return {"mode": mode, "ready": mode == "demo" or (mode == "groq" and bool(key))}
+
+
+@app.post("/api/studio")
+async def studio(image: Annotated[UploadFile, File()]):
+    data = await image_bytes(image)
+
+    def generate():
+        try:
+            return studio_png(decode(data))
+        except ImageInputError as exc:
+            raise HTTPException(422, str(exc)) from None
+        except Exception:  # noqa: BLE001 - translate optional model/runtime failures
+            raise HTTPException(
+                503,
+                "پردازش تصویر انجام نشد. در اجرای اول اتصال دانلود مدل را بررسی کن و دوباره تلاش کن.",
+            ) from None
+
+    result = await run_in_threadpool(generate)
+    return Response(result, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/listings")
+async def listing(image: Annotated[UploadFile, File()], details: Annotated[str, Form()]):
+    data = await image_bytes(image)
+    try:
+        seller = Seller.model_validate_json(details)
+    except ValidationError:
+        raise HTTPException(
+            422, "اطلاعات کالا را بررسی کن. بعضی فیلدها نامعتبر یا بیش از اندازه طولانی‌اند."
+        ) from None
+
+    def generate():
+        try:
+            original = decode(data)
+        except ImageInputError as exc:
+            raise HTTPException(422, str(exc)) from None
+        mode, key, model = provider_settings()
+        if mode == "demo":
+            return demo_listing(seller)
+        if mode != "groq" or not key:
+            raise HTTPException(503, "برای تولید آگهی، تنظیمات Groq را در فایل .env تکمیل کن.")
+        try:
+            return groq_listing(vision_jpeg(original), seller, key, model)
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            messages = {
+                400: "Groq درخواست را نپذیرفت. سازگاری مدل تنظیم‌شده با تصویر و JSON را بررسی کن.",
+                401: "کلید Groq معتبر نیست. تنظیمات .env را بررسی کن.",
+                403: "حساب Groq به این درخواست یا مدل دسترسی ندارد.",
+                404: "مدل Groq پیدا نشد. مقدار GROQ_MODEL را بررسی کن.",
+                429: "سقف درخواست‌های Groq پر شده است. کمی صبر کن و دوباره تلاش کن.",
+            }
+            raise HTTPException(
+                503 if code == 429 else 502, messages.get(code, "Groq موقتاً پاسخ نمی‌دهد.")
+            ) from None
+        except httpx.TimeoutException:
+            raise HTTPException(504, "زمان دریافت پاسخ Groq تمام شد. دوباره تلاش کن.") from None
+        except (httpx.HTTPError, ImportError):
+            raise HTTPException(
+                502, "اتصال به Groq برقرار نشد. اتصال شبکه و پراکسی را بررسی کن."
+            ) from None
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise HTTPException(
+                502, "پاسخ Groq برای ساخت آگهی معتبر نبود. دوباره تلاش کن."
+            ) from None
+
+    return await run_in_threadpool(generate)
+
+
+DIST = ROOT / "web" / "dist"
+if DIST.is_dir():
+    if (DIST / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    def home():
+        return FileResponse(DIST / "index.html")
+
+    @app.get("/Vazirmatn-Regular.ttf", include_in_schema=False)
+    def font():
+        return FileResponse(DIST / "Vazirmatn-Regular.ttf")
+
+    @app.get("/sample-headphones.jpg", include_in_schema=False)
+    def sample():
+        return FileResponse(DIST / "sample-headphones.jpg")
