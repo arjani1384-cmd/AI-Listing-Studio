@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, FileText, ImagePlus, ImageUp,
+  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, ExternalLink, FileText, ImagePlus, ImageUp,
   LoaderCircle, Plus, Sparkles,
 } from 'lucide-react';
 import './style.css';
@@ -14,6 +14,23 @@ const priceMessages = {
 };
 const currency = new Intl.NumberFormat('fa-IR');
 const SAMPLE = '/sample-headphones.jpg';
+
+const searchConditions = {
+  new: 'نو',
+  like_new: 'در حد نو',
+  used: 'دست دوم',
+  for_parts: 'برای قطعات',
+};
+
+function similarPriceSearch(details) {
+  const identity = [details.category, details.brand, details.model].map(value => value.trim()).filter(Boolean);
+  if (!identity.length) return null;
+
+  const terms = [...new Set([...identity, searchConditions[details.condition], details.city.trim(), 'قیمت'].filter(Boolean))];
+  const url = new URL('https://www.google.com/search');
+  url.searchParams.set('q', terms.join(' '));
+  return url.href;
+}
 
 function usePreview(blob) {
   const [url, setUrl] = useState('');
@@ -165,7 +182,11 @@ function App() {
       if (kind === 'studio') {
         setStudio(data);
       } else {
-        setListing({ ...data, featureText: data.features.join('\n') });
+        setListing({
+          ...data,
+          featureText: data.features.join('\n'),
+          priceSearchUrl: similarPriceSearch(details),
+        });
         requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
       }
     } catch (failure) {
@@ -324,6 +345,14 @@ function App() {
               <p className="mode">{listing.price_disclaimer}</p>
             </> : <p>{priceMessages[listing.price_status]}</p>}
             {listing.questions.length > 0 && <ul>{listing.questions.map(question => <li key={question}>{question}</li>)}</ul>}
+            {listing.priceSearchUrl && (
+              <a className="button outline price-search" href={listing.priceSearchUrl}
+                target="_blank" rel="noopener noreferrer"
+                aria-label="دیدن قیمت‌های مشابه در گوگل، در زبانهٔ جدید">
+                <ExternalLink size={17} aria-hidden="true" />
+                دیدن قیمت‌های مشابه
+              </a>
+            )}
           </aside>
         </div>}
       </section>

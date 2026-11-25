@@ -151,6 +151,7 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
 .price h3 { font-size: 1rem; margin-bottom: 6px; }
 .price p, .price li { font-size: .86rem; line-height: 1.8; }
 .price ul { padding-inline-start: 20px; margin-bottom: 0; }
+.price-search { margin-top: 12px; }
 .amount { display: block; color: var(--green); margin-bottom: 6px; }
 .spin { animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
