@@ -65,7 +65,7 @@ def test_groq_packet_and_valid_price(monkeypatch):
         assert payload["messages"][1]["content"][1]["image_url"]["url"].startswith(
             "data:image/jpeg;base64,"
         )
-        content = json.dumps({**LISTING, "price": PRICE})
+        content = json.dumps({"visual_features": ["black"], "price": PRICE})
         return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
 
     monkeypatch.setattr(
@@ -75,6 +75,7 @@ def test_groq_packet_and_valid_price(monkeypatch):
     )
     response = upload()
     assert response.status_code == 200
+    assert response.json()["features"] == ["رنگ مشکی"]
     assert response.json()["price"]["max_toman"] == 2000
     assert response.json()["price_status"] == "available"
 
@@ -93,7 +94,7 @@ def test_invalid_price_retains_listing(monkeypatch, invalid):
     monkeypatch.setattr(main, "groq_listing", fake)
     response = upload()
     assert response.status_code == 200
-    assert response.json()["title"] == LISTING["title"]
+    assert response.json()["title"] == "هدفون مدل الف"
     assert response.json()["price"] is None
     assert response.json()["price_status"] == "invalid"
 
@@ -129,3 +130,33 @@ def test_studio_with_real_model():
         assert output.getpixel((0, 0)) == (245, 244, 239)
         assert output.getbbox() is not None
         assert len(output.getcolors(800 * 800)) > 100
+
+
+def test_seller_identity_and_notes_control_listing_copy():
+    seller = listings.Seller(
+        category="کیف لپ‌تاپ",
+        brand="CAT",
+        model="C33835XL",
+        condition="used",
+        notes="بند اصلی همراه کیف است.",
+    )
+    result = listings.normalize(
+        {
+            "title": "کیف لپی کارپتکتر",
+            "description": "جعبه و کابل همراه محصول است و قیمت تعیین نشده است.",
+            "features": ["فوم داخلی", "جعبه و کابل"],
+            "visual_features": ["black", "zippered_pocket", "cable", "black"],
+            "questions": ["شرایط بازگشت کالا چگونه است؟"],
+            "price": None,
+        },
+        seller,
+    )
+
+    assert result["title"] == "کیف لپ‌تاپ CAT C33835XL"
+    assert result["description"] == (
+        "کیف لپ‌تاپ CAT C33835XL برای فروش عرضه می‌شود.\nوضعیت: دست‌دوم.\nبند اصلی همراه کیف است."
+    )
+    assert result["features"] == ["رنگ مشکی", "جیب زیپ‌دار"]
+    assert result["questions"] == []
+    assert result["price_status"] == "unavailable"
+    assert result["price"] is None

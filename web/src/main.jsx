@@ -305,7 +305,7 @@ function App() {
         {listing && <div className="result-grid">
           <div className="editor">
             {listing.demo && <p className="mode">این آگهی خروجی نمونه است.</p>}
-            <label>عنوان<input value={listing.title} maxLength={120}
+            <label>عنوان<input value={listing.title} maxLength={270}
               onChange={event => setListing({ ...listing, title: event.target.value })} /></label>
             <label>توضیحات<textarea rows={6} value={listing.description} maxLength={3000}
               onChange={event => setListing({ ...listing, description: event.target.value })} /></label>
