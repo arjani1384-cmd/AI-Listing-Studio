@@ -93,6 +93,7 @@ function App() {
   const [image, setImage] = useState(null);
   const [studio, setStudio] = useState(null);
   const [listing, setListing] = useState(null);
+  const reference = listing?.historical_price_reference;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState({ image: '', listing: '' });
   const [dragging, setDragging] = useState(false);
@@ -348,8 +349,20 @@ function App() {
               <p>اطمینان {listing.price.confidence === 'medium' ? 'متوسط' : 'پایین'}</p>
               {listing.price.assumptions.length > 0 && <ul>{listing.price.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul>}
               <p className="mode">{listing.price_disclaimer}</p>
-            </> : <p>{priceMessages[listing.price_status]}</p>}
+            </> : !reference && <p>{priceMessages[listing.price_status]}</p>}
             {listing.questions.length > 0 && <ul>{listing.questions.map(question => <li key={question}>{question}</li>)}</ul>}
+            {reference && <section aria-label="نمونه‌های تاریخی">
+                <h4>دموی قیمت با نمونه‌های تاریخی</h4>
+                <strong className="amount">میانه: {currency.format(reference.median)} تومان</strong>
+                <p>بازه: {currency.format(reference.min)} تا {currency.format(reference.max)} تومان</p>
+                <p>{reference.notice}</p>
+                <p>تاریخ بررسی منابع: {reference.checked_on}</p>
+                <ul>{reference.samples.map(sample => <li key={sample.url}>
+                  <a href={sample.url} target="_blank" rel="noopener noreferrer">
+                    {sample.label} — {currency.format(sample.price)} تومان ↗
+                  </a>
+                </li>)}</ul>
+              </section>}
             {listing.priceSearchUrl && (
               <a className="button outline price-search" href={listing.priceSearchUrl}
                 target="_blank" rel="noopener noreferrer"

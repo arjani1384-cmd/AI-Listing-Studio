@@ -160,3 +160,20 @@ def test_seller_identity_and_notes_control_listing_copy():
     assert result["questions"] == []
     assert result["price_status"] == "unavailable"
     assert result["price"] is None
+
+
+def test_historical_demo_price_is_calculated_and_model_specific(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "demo")
+    details = {"brand": "Apple", "model": "iPhone 13 128GB", "condition": "used"}
+    result = upload(details=details).json()
+    reference = result["historical_price_reference"]
+    assert (reference["min"], reference["median"], reference["max"]) == (
+        49_000_000,
+        75_000_000,
+        78_000_000,
+    )
+    assert "ناموجود" in reference["notice"]
+    assert len({sample["url"] for sample in reference["samples"]}) == 3
+    assert result["price"] is None
+    for change in ({"model": "iPhone 13 256GB"}, {"condition": "new"}):
+        assert upload(details={**details, **change}).json()["historical_price_reference"] is None
