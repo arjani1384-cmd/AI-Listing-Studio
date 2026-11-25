@@ -1,0 +1,334 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, FileText, ImagePlus, ImageUp,
+  LoaderCircle, Plus, Sparkles,
+} from 'lucide-react';
+import './style.css';
+
+const initialDetails = { category: '', brand: '', model: '', condition: 'unknown', city: '', notes: '' };
+const priceMessages = {
+  unavailable: 'برای این کالا بازهٔ قیمت پیشنهاد نشد.',
+  missing_details: 'برای برآورد قیمت، جزئیات زیر را تکمیل کن.',
+  invalid: 'بازهٔ قیمت دریافتی معتبر نبود.',
+};
+const currency = new Intl.NumberFormat('fa-IR');
+const SAMPLE = '/sample-headphones.jpg';
+
+function usePreview(blob) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!blob) {
+      setUrl('');
+      return;
+    }
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [blob]);
+  return url;
+}
+
+function download(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+async function callApi(path, image, details, signal) {
+  const form = new FormData();
+  form.append('image', image);
+  if (details) form.append('details', JSON.stringify(details));
+  const response = await fetch(path, { method: 'POST', body: form, signal });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(typeof error.detail === 'string' ? error.detail : 'درخواست انجام نشد. دوباره تلاش کن.');
+  }
+  return response;
+}
+
+function PanelTitle({ icon: Icon, title, note }) {
+  return <div className="panel-heading">
+    <span className="icon-chip"><Icon size={20} strokeWidth={1.8} /></span>
+    <div><h2>{title}</h2><p>{note}</p></div>
+  </div>;
+}
+
+function Button({ icon: Icon, children, waiting, className = '', ...props }) {
+  return <button className={`button ${className}`} type="button" {...props}>
+    {waiting ? <LoaderCircle className="spin" size={18} /> : Icon && <Icon size={18} />}
+    {children}
+  </button>;
+}
+
+function App() {
+  const [details, setDetails] = useState(initialDetails);
+  const [image, setImage] = useState(null);
+  const [studio, setStudio] = useState(null);
+  const [listing, setListing] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState({ image: '', listing: '' });
+  const [dragging, setDragging] = useState(false);
+  const [status, setStatus] = useState({ mode: '', ready: false });
+  const originalUrl = usePreview(image);
+  const studioUrl = usePreview(studio);
+  const fileInput = useRef(null);
+  const output = useRef(null);
+  const request = useRef(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/status', { signal: controller.signal })
+      .then(response => response.ok ? response.json() : Promise.reject())
+      .then(setStatus)
+      .catch(() => {
+        if (!controller.signal.aborted) setStatus({ mode: 'offline', ready: false });
+      });
+    return () => {
+      controller.abort();
+      request.current?.abort();
+    };
+  }, []);
+
+  function clearOutputs() {
+    request.current?.abort();
+    request.current = null;
+    setStudio(null);
+    setListing(null);
+    setBusy('');
+    setError({ image: '', listing: '' });
+  }
+
+  function selectImage(file) {
+    if (!file) return;
+    if (!/\.(jpe?g|png|webp)$/i.test(file.name) || file.size === 0 || file.size > 10 * 1024 * 1024) {
+      setError(current => ({ ...current, image: 'یک تصویر JPEG، PNG یا WebP سالم تا ۱۰ مگابایت انتخاب کن.' }));
+      return;
+    }
+    clearOutputs();
+    setImage(file);
+  }
+
+  function reset() {
+    clearOutputs();
+    setImage(null);
+    setDetails(initialDetails);
+    if (fileInput.current) fileInput.current.value = '';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function loadSample() {
+    const controller = new AbortController();
+    request.current?.abort();
+    request.current = controller;
+    setBusy('sample');
+    try {
+      const response = await fetch(SAMPLE, { signal: controller.signal });
+      if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
+        throw new Error('تصویر نمونه در دسترس نیست.');
+      }
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      selectImage(new File([blob], 'headphones.jpg', { type: 'image/jpeg' }));
+      setDetails({ ...initialDetails, category: 'هدفون بی‌سیم', condition: 'used' });
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        setError(current => ({ ...current, image: failure.message }));
+      }
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setBusy('');
+      }
+    }
+  }
+
+  async function generate(kind) {
+    if (!image || busy) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(kind);
+    const panel = kind === 'studio' ? 'image' : 'listing';
+    setError(current => ({ ...current, [panel]: '' }));
+    try {
+      const response = await callApi(
+        kind === 'studio' ? '/api/studio' : '/api/listings',
+        image, kind === 'listing' ? details : null, controller.signal,
+      );
+      const data = kind === 'studio' ? await response.blob() : await response.json();
+      if (controller.signal.aborted) return;
+      if (kind === 'studio') {
+        setStudio(data);
+      } else {
+        setListing({ ...data, featureText: data.features.join('\n') });
+        requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        const message = failure instanceof TypeError ? 'ارتباط با برنامه برقرار نشد.' : failure.message;
+        setError(current => ({ ...current, [panel]: message }));
+      }
+    } finally {
+      if (request.current === controller) {
+        setBusy('');
+        request.current = null;
+      }
+    }
+  }
+
+  function saveListing() {
+    const { title, description, featureText, price, price_disclaimer: disclaimer } = listing;
+    const parts = [title.trim(), description.trim(), featureText.trim()];
+    if (price) {
+      parts.push(
+        `بازهٔ تقریبی: ${currency.format(price.min_toman)} تا ${currency.format(price.max_toman)} تومان`,
+        `مبنا: ${price.basis}`,
+        ...price.assumptions,
+        disclaimer,
+      );
+    }
+    download(new Blob([parts.filter(Boolean).join('\n\n')], { type: 'text/plain;charset=utf-8' }), 'listing.txt');
+  }
+
+  function field(name, label, placeholder, maxLength) {
+    return <label>{label}<input
+      value={details[name]} onChange={event => setDetails({ ...details, [name]: event.target.value })}
+      placeholder={placeholder} maxLength={maxLength} dir="auto"
+    /></label>;
+  }
+
+  const modeMessage = {
+    demo: 'حالت آزمایشی فعال است. تصویر به Groq ارسال نمی‌شود.',
+    offline: 'ارتباط با بک‌اند برقرار نشد.',
+    groq: status.ready ? '' : 'برای تولید آگهی، کلید Groq را در فایل .env تنظیم کن.',
+  }[status.mode] || '';
+
+  return <>
+    <header className="topbar">
+      <div className="top-inner">
+        <a className="brand" href="/" aria-label="استودیو آگهی، صفحهٔ اصلی">
+          <span className="brand-icon"><Camera size={23} strokeWidth={1.8} /></span>
+          <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
+        </a>
+        <Button icon={Plus} className="outline" onClick={reset}>آگهی جدید</Button>
+      </div>
+    </header>
+    <main>
+      <div className="intro">
+        <h1>آگهی فروش بساز</h1>
+        <p>عکس کالا رو آماده کن، جزئیات رو بنویس و آگهی رو دانلود کن.</p>
+      </div>
+      <div className="workspace">
+        <section className="panel photo-panel" aria-label="عکس محصول">
+          <PanelTitle icon={Camera} title="عکس محصول" note="عکس اصلی و نسخهٔ استودیویی" />
+          <input ref={fileInput} type="file" accept=".jpg,.jpeg,.png,.webp" hidden
+            onChange={event => {
+              selectImage(event.target.files[0]);
+              event.target.value = '';
+            }}
+          />
+          {image ? <>
+            <div className={`preview-grid ${studioUrl ? 'comparison' : ''}`}>
+              <figure><img src={originalUrl || undefined} alt="عکس اصلی محصول" /><figcaption>عکس اصلی</figcaption></figure>
+              {studioUrl && <figure><img src={studioUrl} alt="تصویر استودیویی محصول" /><figcaption>تصویر استودیویی</figcaption></figure>}
+            </div>
+            <div className="photo-actions">
+              <Button icon={Sparkles} className="soft" disabled={!!busy} waiting={busy === 'studio'}
+                onClick={() => generate('studio')}>{studio ? 'ساخت دوباره' : 'ساخت تصویر استودیویی'}</Button>
+              {studio && <Button icon={ArrowDownToLine} className="outline"
+                onClick={() => download(studio, 'studio.png')}>دانلود PNG</Button>}
+              <Button className="plain" icon={ImagePlus} onClick={() => fileInput.current.click()}>تعویض عکس</Button>
+            </div>
+          </> : <>
+            <button type="button" className={`dropzone ${dragging ? 'dragging' : ''}`}
+              onClick={() => fileInput.current.click()} onDragOver={event => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)} onDrop={event => {
+                event.preventDefault();
+                setDragging(false);
+                selectImage(event.dataTransfer.files[0]);
+              }}>
+              <span className="upload-icon"><ImageUp size={29} strokeWidth={1.5} /></span>
+              <strong>عکس رو اینجا رها کن</strong>
+              <span>یا از دستگاه انتخاب کن</span>
+              <small>JPEG، PNG و WebP تا ۱۰ مگابایت</small>
+            </button>
+            <button type="button" className="sample" disabled={!!busy} onClick={loadSample}>
+              <img src={SAMPLE} alt="" />
+              <span><strong>با عکس نمونه امتحان کن</strong><small>هدفون بی‌سیم</small></span>
+              {busy === 'sample' ? <LoaderCircle className="spin" size={18} /> : <ArrowLeft size={18} />}
+            </button>
+          </>}
+          {error.image && <p className="error" role="alert"><CircleAlert size={17} />{error.image}</p>}
+        </section>
+
+        <section className="panel details-panel" aria-label="جزئیات کالا">
+          <PanelTitle icon={FileText} title="جزئیات کالا" note="اطلاعات دقیق‌تر به متن و برآورد قیمت کمک می‌کنه." />
+          <form onSubmit={event => { event.preventDefault(); generate('listing'); }}>
+            <div className="form-grid">
+              {field('category', 'دسته‌بندی', 'مثلاً هدفون بی‌سیم', 100)}
+              <label>وضعیت کالا<select value={details.condition}
+                onChange={event => setDetails({ ...details, condition: event.target.value })}>
+                <option value="unknown">نامشخص</option><option value="new">نو</option>
+                <option value="like_new">در حد نو</option><option value="used">دست‌دوم</option>
+                <option value="for_parts">برای قطعات</option>
+              </select></label>
+              {field('brand', 'برند', 'مثلاً Sony', 80)}
+              {field('model', 'مدل', 'مثلاً WH-1000XM5', 80)}
+            </div>
+            <details className="extra">
+              <summary>اطلاعات تکمیلی</summary>
+              {field('city', 'شهر', 'مثلاً تهران', 80)}
+              <label>یادداشت فروشنده<textarea rows={2} maxLength={1500} value={details.notes}
+                placeholder="مثلاً جعبه و کابل همراه کالا هستند"
+                onChange={event => setDetails({ ...details, notes: event.target.value })} /></label>
+            </details>
+            {modeMessage && <p className="mode" role="status">{modeMessage}</p>}
+            {error.listing && <p className="error" role="alert"><CircleAlert size={17} />{error.listing}</p>}
+            <button type="submit" className="button primary full" disabled={!image || !!busy || !status.ready}>
+              {busy === 'listing' ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={18} />}
+              {busy === 'listing' ? 'در حال ساخت آگهی' : 'تولید آگهی'}
+            </button>
+          </form>
+        </section>
+      </div>
+
+      <section ref={output} className="panel result-panel" aria-label="آگهی آماده">
+        <PanelTitle icon={FileText} title="متن آگهی" note={listing ? 'قبل از دانلود بررسی و ویرایش کن.' : 'بعد از تولید، متن قابل ویرایش اینجا نمایش داده می‌شود.'} />
+        {listing && <div className="result-grid">
+          <div className="editor">
+            {listing.demo && <p className="mode">این آگهی خروجی نمونه است.</p>}
+            <label>عنوان<input value={listing.title} maxLength={120}
+              onChange={event => setListing({ ...listing, title: event.target.value })} /></label>
+            <label>توضیحات<textarea rows={6} value={listing.description} maxLength={3000}
+              onChange={event => setListing({ ...listing, description: event.target.value })} /></label>
+            <label>ویژگی‌ها<textarea rows={3} placeholder="هر ویژگی را در یک خط بنویس."
+              value={listing.featureText} maxLength={2000}
+              onChange={event => setListing({ ...listing, featureText: event.target.value })} /></label>
+            <Button icon={ArrowDownToLine} className="primary" onClick={saveListing}>دانلود TXT</Button>
+          </div>
+          <aside className="price">
+            <h3>برآورد قیمت</h3>
+            {listing.price ? <>
+              <strong className="amount">{currency.format(listing.price.min_toman)} تا {currency.format(listing.price.max_toman)} تومان</strong>
+              <p>{listing.price.basis}</p>
+              <p>اطمینان {listing.price.confidence === 'medium' ? 'متوسط' : 'پایین'}</p>
+              {listing.price.assumptions.length > 0 && <ul>{listing.price.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul>}
+              <p className="mode">{listing.price_disclaimer}</p>
+            </> : <p>{priceMessages[listing.price_status]}</p>}
+            {listing.questions.length > 0 && <ul>{listing.questions.map(question => <li key={question}>{question}</li>)}</ul>}
+          </aside>
+        </div>}
+      </section>
+    </main>
+  </>;
+}
+
+createRoot(document.getElementById('root')).render(<App />);
