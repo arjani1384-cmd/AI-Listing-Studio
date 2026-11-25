@@ -23,10 +23,15 @@ const searchConditions = {
 };
 
 function similarPriceSearch(details) {
-  const identity = [details.category, details.brand, details.model].map(value => value.trim()).filter(Boolean);
-  if (!identity.length) return null;
+  const category = details.category.trim();
+  const brandAndModel = [details.brand, details.model]
+    .map(value => value.replaceAll('"', ' ').trim().replace(/\s+/g, ' '))
+    .filter(Boolean);
+  if (!category && !brandAndModel.length) return null;
 
-  const terms = [...new Set([...identity, searchConditions[details.condition], details.city.trim(), 'قیمت'].filter(Boolean))];
+  const exactTerms = [...new Set(brandAndModel)].map(value => `"${value}"`);
+  const terms = [category, ...exactTerms, searchConditions[details.condition], details.city.trim(), 'قیمت']
+    .filter(Boolean);
   const url = new URL('https://www.google.com/search');
   url.searchParams.set('q', terms.join(' '));
   return url.href;
