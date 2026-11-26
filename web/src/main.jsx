@@ -15,6 +15,16 @@ const priceMessages = {
 const currency = new Intl.NumberFormat('fa-IR');
 const SAMPLE = '/sample-headphones.jpg';
 const HISTORY_KEY = 'ai-listing-studio.listing-history.v1';
+const HISTORY_OPEN_KEY = 'ai-listing-studio.history-open';
+
+function readHistoryPreference() {
+  try {
+    return localStorage.getItem(HISTORY_OPEN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 async function historyApi(method, suffix = '', body) {
   const multipart = body instanceof FormData;
   const response = await fetch('/api/history' + suffix, {
@@ -135,7 +145,14 @@ function App() {
   const historySaving = useRef(false);
   const [savingHistory, setSavingHistory] = useState(false);
   const latestHistory = useRef(history);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(readHistoryPreference);
+  useEffect(() => {
+    try {
+      localStorage.setItem(HISTORY_OPEN_KEY, String(historyOpen));
+    } catch {
+      // The panel still works when browser storage is unavailable.
+    }
+  }, [historyOpen]);
   const [historyError, setHistoryError] = useState(false);
   const [activeId, setActiveId] = useState(null);
   const listing = history.find(item => item.id === activeId);
