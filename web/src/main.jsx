@@ -313,7 +313,7 @@ function App() {
       <section id="listing-history" className="panel history-panel" aria-labelledby="history-title" hidden={!historyOpen}>
         <h2 id="history-title">تاریخچهٔ آگهی‌ها</h2>
         <p className="mode">متن آگهی‌ها در همین مرورگر ذخیره می‌شود.</p>
-        {history.length ? <ul className="history-list">
+        {history.length ? <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
           {history.map(item => <li key={item.id}>
             <div className="history-label">
               <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
