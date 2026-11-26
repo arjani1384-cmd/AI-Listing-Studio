@@ -127,10 +127,12 @@ def read_photo(upload: UploadFile, *, studio: bool = False) -> tuple[bytes, str]
 
 
 @router.post("/with-photos", status_code=204)
+@router.put("/{target_id}/with-photos", status_code=204)
 def save_history(
     record: Annotated[str, Form()],
     original: Annotated[UploadFile, File()],
     studio: Annotated[UploadFile | None, File()] = None,
+    target_id: UUID | None = None,
 ):
     try:
         item = HistoryItem.model_validate_json(record)
@@ -138,6 +140,8 @@ def save_history(
         raise HTTPException(422, "اطلاعات آگهی معتبر نیست.") from None
     if item.details is None:
         raise HTTPException(422, "جزئیات فرم آگهی ثبت نشده است.")
+    if target_id is not None and target_id != item.id:
+        raise HTTPException(422, "شناسهٔ آگهی با مسیر درخواست یکسان نیست.")
     item_id = str(item.id)
     photos = [(item_id, "original", *read_photo(original))]
     if studio is not None:
@@ -145,12 +149,28 @@ def save_history(
     item.hasImage = True
     item.hasStudio = studio is not None
     with history_db() as db:
-        inserted = db.execute(
-            "INSERT OR IGNORE INTO listing_history VALUES (?, ?, ?)",
-            (item_id, item.createdAt, item.model_dump_json()),
-        )
-        if inserted.rowcount:
-            db.executemany("INSERT INTO listing_photos VALUES (?, ?, ?, ?)", photos)
+        if target_id is None:
+            inserted = db.execute(
+                "INSERT OR IGNORE INTO listing_history VALUES (?, ?, ?)",
+                (item_id, item.createdAt, item.model_dump_json()),
+            )
+            if not inserted.rowcount:
+                return Response(status_code=204)
+        else:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT created_at FROM listing_history WHERE id = ? AND payload IS NOT NULL",
+                (item_id,),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(404, "آگهی در تاریخچه پیدا نشد.")
+            item.createdAt = row[0]
+            db.execute(
+                "UPDATE listing_history SET payload = ? WHERE id = ?",
+                (item.model_dump_json(), item_id),
+            )
+            db.execute("DELETE FROM listing_photos WHERE id = ?", (item_id,))
+        db.executemany("INSERT INTO listing_photos VALUES (?, ?, ?, ?)", photos)
     return Response(status_code=204)
 
 

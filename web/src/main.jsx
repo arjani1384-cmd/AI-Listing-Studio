@@ -388,20 +388,24 @@ function App() {
       } else {
         const saved = {
           ...data,
-          id: crypto.randomUUID(),
-          createdAt: Date.now(),
+          id: listing?.id ?? crypto.randomUUID(),
+          createdAt: listing?.createdAt ?? Date.now(),
           featureText: data.features.join('\n'),
           priceSearchUrl: similarPriceSearch(details),
           details,
           hasImage: true,
           hasStudio: !!studio,
         };
-        updateHistory(items => [saved, ...items]);
+        updateHistory(items => listing
+          ? items.map(item => item.id === saved.id ? saved : item)
+          : [saved, ...items]);
         const form = new FormData();
         form.append('record', JSON.stringify(saved));
         form.append('original', image);
         if (studio) form.append('studio', studio, 'studio.png');
-        enqueueHistory(() => historyApi('POST', '/with-photos', form));
+        enqueueHistory(() => listing
+          ? historyApi('PUT', '/' + saved.id + '/with-photos', form)
+          : historyApi('POST', '/with-photos', form));
         setActiveId(saved.id);
         requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
       }
@@ -556,7 +560,7 @@ function App() {
             {error.listing && <p className="error" role="alert"><CircleAlert size={17} />{error.listing}</p>}
             <button type="submit" className="button primary full" disabled={!image || !!busy || historyLoading || !status.ready}>
               {busy === 'listing' ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={18} />}
-              {busy === 'listing' ? 'در حال ساخت آگهی' : 'تولید آگهی'}
+              {busy === 'listing' ? 'در حال ساخت آگهی' : listing ? 'تولید دوباره و جایگزینی متن' : 'تولید آگهی'}
             </button>
           </form>
         </section>
