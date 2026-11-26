@@ -16,14 +16,21 @@ const currency = new Intl.NumberFormat('fa-IR');
 const SAMPLE = '/sample-headphones.jpg';
 const HISTORY_KEY = 'ai-listing-studio.listing-history.v1';
 async function historyApi(method, suffix = '', body) {
+  const multipart = body instanceof FormData;
   const response = await fetch('/api/history' + suffix, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined || multipart ? undefined : { 'Content-Type': 'application/json' },
+    body: multipart ? body : JSON.stringify(body),
     cache: 'no-store',
   });
   if (!response.ok) throw new Error('History request failed');
   return response.status === 204 ? undefined : response.json();
+}
+
+async function fetchHistoryPhoto(id, kind, signal) {
+  const response = await fetch(`/api/history/${id}/photos/${kind}`, { signal });
+  if (!response.ok) throw new Error('History photo unavailable');
+  return response.blob();
 }
 
 const historyDate = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short' });
@@ -126,6 +133,7 @@ function App() {
   const [historyLoading, setHistoryLoading] = useState(true);
   const historyQueue = useRef([]);
   const historySaving = useRef(false);
+  const [savingHistory, setSavingHistory] = useState(false);
   const latestHistory = useRef(history);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyError, setHistoryError] = useState(false);
@@ -159,6 +167,7 @@ function App() {
   async function flushHistory() {
     if (historySaving.current) return;
     historySaving.current = true;
+    setSavingHistory(true);
     try {
       while (historyQueue.current.length) {
         await historyQueue.current[0]();
@@ -169,6 +178,7 @@ function App() {
       setHistoryError(true);
     } finally {
       historySaving.current = false;
+      setSavingHistory(false);
     }
   }
 
@@ -224,13 +234,34 @@ function App() {
     });
   }
 
-  function openListing(id) {
+  async function openListing(item) {
     clearOutputs();
     setImage(null);
-    setDetails(initialDetails);
-    setActiveId(id);
+    setDetails({ ...initialDetails, ...item.details });
+    setActiveId(item.id);
     setHistoryOpen(false);
     requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    if (!item.hasImage) return;
+
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy('restore');
+    const [original, styled] = await Promise.allSettled([
+      fetchHistoryPhoto(item.id, 'original', controller.signal),
+      item.hasStudio ? fetchHistoryPhoto(item.id, 'studio', controller.signal) : null,
+    ]);
+    if (request.current !== controller) return;
+    request.current = null;
+    setBusy('');
+    if (original.status === 'fulfilled') {
+      const photo = original.value;
+      const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[photo.type];
+      setImage(new File([photo], `product.${extension}`, { type: photo.type }));
+    }
+    if (styled.status === 'fulfilled') setStudio(styled.value);
+    if (original.status === 'rejected' || styled.status === 'rejected') {
+      setError(current => ({ ...current, image: 'بازیابی عکس آگهی انجام نشد. دوباره از تاریخچه بازش کن.' }));
+    }
   }
 
   function clearOutputs() {
@@ -302,6 +333,15 @@ function App() {
       if (controller.signal.aborted) return;
       if (kind === 'studio') {
         setStudio(data);
+        if (listing?.hasImage) {
+          const form = new FormData();
+          form.append('photo', data, 'studio.png');
+          enqueueHistory(async () => {
+            await historyApi('PUT', '/' + listing.id + '/studio', form);
+            updateHistory(items => items.map(item => item.id === listing.id
+              ? { ...item, hasStudio: true } : item));
+          });
+        }
       } else {
         const saved = {
           ...data,
@@ -309,9 +349,16 @@ function App() {
           createdAt: Date.now(),
           featureText: data.features.join('\n'),
           priceSearchUrl: similarPriceSearch(details),
+          details,
+          hasImage: true,
+          hasStudio: !!studio,
         };
         updateHistory(items => [saved, ...items]);
-        enqueueHistory(() => historyApi('POST', '', [saved]));
+        const form = new FormData();
+        form.append('record', JSON.stringify(saved));
+        form.append('original', image);
+        if (studio) form.append('studio', studio, 'studio.png');
+        enqueueHistory(() => historyApi('POST', '/with-photos', form));
         setActiveId(saved.id);
         requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
       }
@@ -378,7 +425,7 @@ function App() {
       </div>}
       <section id="listing-history" className="panel history-panel" aria-labelledby="history-title" hidden={!historyOpen}>
         <h2 id="history-title">تاریخچهٔ آگهی‌ها</h2>
-        <p className="mode">متن آگهی‌ها در پایگاه دادهٔ محلی برنامه ذخیره می‌شود.</p>
+        <p className="mode">متن، جزئیات و عکس آگهی‌ها در پایگاه دادهٔ محلی ذخیره می‌شن.</p>
         {historyLoading ? <p className="mode">در حال خواندن تاریخچه…</p> : history.length ? <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
           {history.map(item => <li key={item.id}>
             <div className="history-label">
@@ -386,7 +433,7 @@ function App() {
               <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
             </div>
             <div className="history-actions">
-              <Button className="soft" disabled={!!busy} onClick={() => openListing(item.id)}>باز کردن</Button>
+              <Button className="soft" disabled={!!busy || savingHistory} onClick={() => openListing(item)}>باز کردن</Button>
               <Button icon={Trash2} className="outline" disabled={!!busy} onClick={() => removeListing(item.id)}>حذف</Button>
             </div>
           </li>)}

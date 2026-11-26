@@ -202,3 +202,51 @@ def test_sqlite_history_migration_edit_and_delete(monkeypatch, tmp_path):
     assert CLIENT.delete(f"{url}/{item['id']}").status_code == 204
     assert CLIENT.post(url, json=[item]).status_code == 204
     assert CLIENT.get(url).json() == []
+
+
+def test_history_form_and_photos_round_trip(monkeypatch, tmp_path):
+    monkeypatch.setenv("LISTING_HISTORY_DB", str(tmp_path / "history.sqlite3"))
+    url = "/api/history"
+    item = {
+        "id": "be559ac5-e5ac-4e26-aa1a-ec08a9541b47",
+        "createdAt": 1770000000000,
+        "title": "عنوان",
+        "description": "متن",
+        "featureText": "",
+        "questions": [],
+        "details": {
+            **DETAILS,
+            "brand": "Sony",
+            "city": "تهران",
+            "notes": " جعبه همراه کالا است ",
+        },
+    }
+    original = SAMPLE.read_bytes()
+    studio = images.encode(Image.new("RGB", (32, 32), "white"))
+    record = f"{url}/{item['id']}"
+    request = {
+        "data": {"record": json.dumps(item)},
+        "files": {"original": ("original.jpg", original)},
+    }
+    assert CLIENT.post(f"{url}/with-photos", **request).status_code == 204
+    assert (
+        CLIENT.put(f"{record}/studio", files={"photo": ("studio.png", studio)}).status_code == 204
+    )
+    assert CLIENT.post(f"{url}/with-photos", **request).status_code == 204
+
+    with TestClient(main.app) as fresh:
+        (saved,) = fresh.get(url).json()
+        assert saved["details"] == item["details"]
+        assert saved["hasImage"] and saved["hasStudio"]
+        for kind, content, media in (
+            ("original", original, "image/jpeg"),
+            ("studio", studio, "image/png"),
+        ):
+            response = fresh.get(f"{record}/photos/{kind}")
+            assert response.content == content
+            assert response.headers["content-type"] == media
+        assert fresh.delete(record).status_code == 204
+        assert fresh.post(f"{url}/with-photos", **request).status_code == 204
+        assert fresh.get(url).json() == []
+        assert fresh.get(f"{record}/photos/original").status_code == 404
+        assert fresh.get(f"{record}/photos/studio").status_code == 404

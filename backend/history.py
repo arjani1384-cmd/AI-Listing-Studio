@@ -3,14 +3,17 @@
 import os
 import sqlite3
 from contextlib import closing, contextmanager
+from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, Field, HttpUrl
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
+from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError
 
-from .listings import Price
+from .images import MAX_BYTES, ImageInputError, decode
+from .listings import Price, Seller
 
 router = APIRouter(prefix="/api/history")
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +39,10 @@ class HistoricalReference(BaseModel):
     samples: list[HistoricalSample]
 
 
+class SavedSeller(Seller):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
+
 class HistoryItem(BaseModel):
     id: UUID
     createdAt: Annotated[int, Field(ge=0, le=8_640_000_000_000_000)]
@@ -43,6 +50,9 @@ class HistoryItem(BaseModel):
     description: Annotated[str, Field(max_length=3000)]
     featureText: Annotated[str, Field(max_length=2000)]
     questions: list[str]
+    details: SavedSeller | None = None
+    hasImage: bool = False
+    hasStudio: bool = False
     demo: bool = False
     price: Price | None = None
     price_status: str = "unavailable"
@@ -63,6 +73,15 @@ def history_db():
                 payload TEXT
             )
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS listing_photos (
+                id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                content BLOB NOT NULL,
+                media_type TEXT NOT NULL,
+                PRIMARY KEY (id, kind)
+            )
+        """)
         yield db
 
 
@@ -81,9 +100,93 @@ def import_history(items: list[HistoryItem]):
     with history_db() as db:
         db.executemany(
             "INSERT OR IGNORE INTO listing_history VALUES (?, ?, ?)",
-            [(str(item.id), item.createdAt, item.model_dump_json()) for item in items],
+            [
+                (
+                    str(item.id),
+                    item.createdAt,
+                    item.model_copy(
+                        update={"hasImage": False, "hasStudio": False}
+                    ).model_dump_json(),
+                )
+                for item in items
+            ],
         )
     return Response(status_code=204)
+
+
+def read_photo(upload: UploadFile, *, studio: bool = False) -> tuple[bytes, str]:
+    content = upload.file.read(MAX_BYTES + 1)
+    try:
+        decode(content)
+    except ImageInputError as exc:
+        raise HTTPException(422, str(exc)) from None
+    with Image.open(BytesIO(content)) as image:
+        if studio and image.format != "PNG":
+            raise HTTPException(422, "تصویر استودیویی باید PNG باشد.")
+        return content, Image.MIME[image.format]
+
+
+@router.post("/with-photos", status_code=204)
+def save_history(
+    record: Annotated[str, Form()],
+    original: Annotated[UploadFile, File()],
+    studio: Annotated[UploadFile | None, File()] = None,
+):
+    try:
+        item = HistoryItem.model_validate_json(record)
+    except ValidationError:
+        raise HTTPException(422, "اطلاعات آگهی معتبر نیست.") from None
+    if item.details is None:
+        raise HTTPException(422, "جزئیات فرم آگهی ثبت نشده است.")
+    item_id = str(item.id)
+    photos = [(item_id, "original", *read_photo(original))]
+    if studio is not None:
+        photos.append((item_id, "studio", *read_photo(studio, studio=True)))
+    item.hasImage = True
+    item.hasStudio = studio is not None
+    with history_db() as db:
+        inserted = db.execute(
+            "INSERT OR IGNORE INTO listing_history VALUES (?, ?, ?)",
+            (item_id, item.createdAt, item.model_dump_json()),
+        )
+        if inserted.rowcount:
+            db.executemany("INSERT INTO listing_photos VALUES (?, ?, ?, ?)", photos)
+    return Response(status_code=204)
+
+
+@router.put("/{item_id}/studio", status_code=204)
+def save_studio(item_id: UUID, photo: Annotated[UploadFile, File()]):
+    content, media_type = read_photo(photo, studio=True)
+    with history_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT payload FROM listing_history WHERE id = ?", (str(item_id),)
+        ).fetchone()
+        if row is None or row[0] is None:
+            raise HTTPException(404, "History item not found")
+        item = HistoryItem.model_validate_json(row[0])
+        item.hasStudio = True
+        db.execute(
+            "INSERT OR REPLACE INTO listing_photos VALUES (?, 'studio', ?, ?)",
+            (str(item_id), content, media_type),
+        )
+        db.execute(
+            "UPDATE listing_history SET payload = ? WHERE id = ?",
+            (item.model_dump_json(), str(item_id)),
+        )
+    return Response(status_code=204)
+
+
+@router.get("/{item_id}/photos/{kind}")
+def get_photo(item_id: UUID, kind: Literal["original", "studio"]):
+    with history_db() as db:
+        row = db.execute(
+            "SELECT content, media_type FROM listing_photos WHERE id = ? AND kind = ?",
+            (str(item_id), kind),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "History photo not found")
+    return Response(row[0], media_type=row[1], headers={"Cache-Control": "no-store"})
 
 
 @router.patch("/{item_id}", status_code=204)
@@ -112,4 +215,5 @@ def delete_history(item_id: UUID):
     with history_db() as db:
         # Keep the ID so a legacy browser cannot re-import a deleted listing.
         db.execute("UPDATE listing_history SET payload = NULL WHERE id = ?", (str(item_id),))
+        db.execute("DELETE FROM listing_photos WHERE id = ?", (str(item_id),))
     return Response(status_code=204)
