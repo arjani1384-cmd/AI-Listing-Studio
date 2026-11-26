@@ -167,6 +167,12 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
 }
 
 .top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.top-actions .outline[aria-expanded="true"],
+.top-actions .outline:enabled:active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
 .history-panel { margin-top: 20px; }
 .history-panel h2 { margin: 0; font-size: 1.15rem; }
 .history-list {
