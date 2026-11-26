@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, ExternalLink, FileText, ImagePlus, ImageUp,
-  LoaderCircle, Plus, Sparkles,
+  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, ExternalLink, FileText, History, ImagePlus, ImageUp,
+  LoaderCircle, Plus, Sparkles, Trash2,
 } from 'lucide-react';
 import './style.css';
 
@@ -14,6 +14,25 @@ const priceMessages = {
 };
 const currency = new Intl.NumberFormat('fa-IR');
 const SAMPLE = '/sample-headphones.jpg';
+const HISTORY_KEY = 'ai-listing-studio.listing-history.v1';
+const historyDate = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short' });
+
+function readHistory() {
+  try {
+    const items = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]');
+    return Array.isArray(items) ? items.filter(item =>
+      typeof item?.id === 'string' &&
+      typeof item.createdAt === 'number' && Math.abs(item.createdAt) <= 8.64e15 &&
+      typeof item.title === 'string' &&
+      typeof item.description === 'string' &&
+      typeof item.featureText === 'string' &&
+      Array.isArray(item.questions)
+    ) : [];
+  } catch {
+    return [];
+  }
+}
+
 
 const searchConditions = {
   new: 'نو',
@@ -92,7 +111,12 @@ function App() {
   const [details, setDetails] = useState(initialDetails);
   const [image, setImage] = useState(null);
   const [studio, setStudio] = useState(null);
-  const [listing, setListing] = useState(null);
+  const [history, setHistory] = useState(readHistory);
+  const latestHistory = useRef(history);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+  const [activeId, setActiveId] = useState(null);
+  const listing = history.find(item => item.id === activeId);
   const reference = listing?.historical_price_reference;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState({ image: '', listing: '' });
@@ -118,11 +142,42 @@ function App() {
     };
   }, []);
 
+  function updateHistory(change) {
+    const items = change(latestHistory.current);
+    latestHistory.current = items;
+    setHistory(items);
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(items));
+      setHistoryError(false);
+    } catch {
+      setHistoryError(true);
+    }
+  }
+
+  function editListing(field, value) {
+    updateHistory(items => items.map(item => item.id === activeId ? { ...item, [field]: value } : item));
+  }
+
+  function removeListing(id) {
+    if (!window.confirm('این آگهی از تاریخچه حذف شود؟')) return;
+    updateHistory(items => items.filter(item => item.id !== id));
+    if (activeId === id) setActiveId(null);
+  }
+
+  function openListing(id) {
+    clearOutputs();
+    setImage(null);
+    setDetails(initialDetails);
+    setActiveId(id);
+    setHistoryOpen(false);
+    requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+
   function clearOutputs() {
     request.current?.abort();
     request.current = null;
     setStudio(null);
-    setListing(null);
+    setActiveId(null);
     setBusy('');
     setError({ image: '', listing: '' });
   }
@@ -188,11 +243,15 @@ function App() {
       if (kind === 'studio') {
         setStudio(data);
       } else {
-        setListing({
+        const saved = {
           ...data,
+          id: crypto.randomUUID(),
+          createdAt: Date.now(),
           featureText: data.features.join('\n'),
           priceSearchUrl: similarPriceSearch(details),
-        });
+        };
+        updateHistory(items => [saved, ...items]);
+        setActiveId(saved.id);
         requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
       }
     } catch (failure) {
@@ -242,10 +301,31 @@ function App() {
           <span className="brand-icon"><Camera size={23} strokeWidth={1.8} /></span>
           <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
         </a>
-        <Button icon={Plus} className="outline" onClick={reset}>آگهی جدید</Button>
+        <div className="top-actions">
+          <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
+            onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
+          <Button icon={Plus} className="outline" onClick={reset}>آگهی جدید</Button>
+        </div>
       </div>
     </header>
     <main>
+      {historyError && <p className="error" role="alert">تغییرات در مرورگر ذخیره نشد. تا وقتی این صفحه باز است در دسترس‌اند.</p>}
+      <section id="listing-history" className="panel history-panel" aria-labelledby="history-title" hidden={!historyOpen}>
+        <h2 id="history-title">تاریخچهٔ آگهی‌ها</h2>
+        <p className="mode">متن آگهی‌ها در همین مرورگر ذخیره می‌شود.</p>
+        {history.length ? <ul className="history-list">
+          {history.map(item => <li key={item.id}>
+            <div className="history-label">
+              <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
+              <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
+            </div>
+            <div className="history-actions">
+              <Button className="soft" disabled={!!busy} onClick={() => openListing(item.id)}>باز کردن</Button>
+              <Button icon={Trash2} className="outline" disabled={!!busy} onClick={() => removeListing(item.id)}>حذف</Button>
+            </div>
+          </li>)}
+        </ul> : <p className="mode">هنوز آگهی‌ای ذخیره نشده است.</p>}
+      </section>
       <div className="intro">
         <h1>آگهی فروش بساز</h1>
         <p>عکس کالا رو آماده کن، جزئیات رو بنویس و آگهی رو دانلود کن.</p>
@@ -333,12 +413,12 @@ function App() {
           <div className="editor">
             {listing.demo && <p className="mode">این آگهی خروجی نمونه است.</p>}
             <label>عنوان<input value={listing.title} maxLength={270}
-              onChange={event => setListing({ ...listing, title: event.target.value })} /></label>
+              onChange={event => editListing('title', event.target.value)} /></label>
             <label>توضیحات<textarea rows={6} value={listing.description} maxLength={3000}
-              onChange={event => setListing({ ...listing, description: event.target.value })} /></label>
+              onChange={event => editListing('description', event.target.value)} /></label>
             <label>ویژگی‌ها<textarea rows={3} placeholder="هر ویژگی را در یک خط بنویس."
               value={listing.featureText} maxLength={2000}
-              onChange={event => setListing({ ...listing, featureText: event.target.value })} /></label>
+              onChange={event => editListing('featureText', event.target.value)} /></label>
             <Button icon={ArrowDownToLine} className="primary" onClick={saveListing}>دانلود TXT</Button>
           </div>
           <aside className="price">
