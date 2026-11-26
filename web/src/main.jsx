@@ -141,6 +141,7 @@ function Button({ icon: Icon, children, waiting, className = '', ...props }) {
 
 function App() {
   const [details, setDetails] = useState(initialDetails);
+  const [photoReplaced, setPhotoReplaced] = useState(false);
   const [image, setImage] = useState(null);
   const [studio, setStudio] = useState(null);
   const [history, setHistory] = useState([]);
@@ -201,6 +202,7 @@ function App() {
       if (!mounted || !draft) return;
       setDetails({ ...initialDetails, ...draft.details });
       setImage(draft.image);
+      setPhotoReplaced(draft.photoReplaced ?? false);
       setStudio(draft.studio);
       setActiveId(draft.activeId);
     }).catch(() => {
@@ -216,9 +218,9 @@ function App() {
     if (!draftReady || restoringPhotos) return;
     const hasDraft = image || activeId || Object.keys(initialDetails)
       .some(key => details[key] !== initialDetails[key]);
-    saveDraft(hasDraft ? { details, image, studio, activeId } : null)
+    saveDraft(hasDraft ? { details, image, studio, activeId, photoReplaced } : null)
       .then(() => setDraftError(false), () => setDraftError(true));
-  }, [draftReady, restoringPhotos, details, image, studio, activeId]);
+  }, [draftReady, restoringPhotos, details, image, studio, activeId, photoReplaced]);
 
   async function flushHistory() {
     if (historySaving.current) return;
@@ -318,11 +320,12 @@ function App() {
     }
   }
 
-  function clearOutputs() {
+  function clearOutputs({ keepListing = false } = {}) {
     request.current?.abort();
     request.current = null;
     setStudio(null);
-    setActiveId(null);
+    if (!keepListing) setActiveId(null);
+    setPhotoReplaced(false);
     setBusy('');
     setError({ image: '', listing: '' });
     setValidateListing(false);
@@ -342,7 +345,8 @@ function App() {
     try {
       await callApi('/api/images/validate', file, null, controller.signal);
       if (request.current !== controller) return;
-      clearOutputs();
+      clearOutputs({ keepListing: true });
+      setPhotoReplaced(true);
       setImage(file);
     } catch (failure) {
       if (!controller.signal.aborted) setError(current => ({ ...current, image: failure.message }));
@@ -405,7 +409,7 @@ function App() {
       if (controller.signal.aborted) return;
       if (kind === 'studio') {
         setStudio(data);
-        if (listing?.hasImage) {
+        if (listing?.hasImage && !photoReplaced) {
           const form = new FormData();
           form.append('photo', data, 'studio.png');
           enqueueHistory(async () => {
@@ -455,6 +459,7 @@ function App() {
       ? historyApi('PUT', '/' + saved.id + '/with-photos', form)
       : historyApi('POST', '/with-photos', form));
     setActiveId(saved.id);
+    setPhotoReplaced(false);
     requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
