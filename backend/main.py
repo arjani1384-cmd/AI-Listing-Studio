@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from .history import router as history_router
 from .images import MAX_BYTES, ImageInputError, decode, studio_png, vision_jpeg
 from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing
 from .price_reference import historical_price_reference
@@ -19,6 +20,7 @@ from .price_reference import historical_price_reference
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 app = FastAPI(title="AI Listing Studio")
+app.include_router(history_router)
 
 
 def provider_settings() -> tuple[str, str, str]:

@@ -177,3 +177,28 @@ def test_historical_demo_price_is_calculated_and_model_specific(monkeypatch):
     assert result["price"] is None
     for change in ({"model": "iPhone 13 256GB"}, {"condition": "new"}):
         assert upload(details={**details, **change}).json()["historical_price_reference"] is None
+
+
+def test_sqlite_history_migration_edit_and_delete(monkeypatch, tmp_path):
+    monkeypatch.setenv("LISTING_HISTORY_DB", str(tmp_path / "history.sqlite3"))
+    item = {
+        "id": "be559ac5-e5ac-4e26-aa1a-ec08a9541b47",
+        "createdAt": 1770000000000,
+        "title": "آگهی قبلی",
+        "description": "متن",
+        "featureText": "",
+        "questions": [],
+    }
+    url = "/api/history"
+    assert CLIENT.post(url, json=[item]).status_code == 204
+    assert (
+        CLIENT.patch(f"{url}/{item['id']}", json={"field": "title", "value": "ویرایش"}).status_code
+        == 204
+    )
+    assert CLIENT.post(url, json=[item]).status_code == 204
+    saved = CLIENT.get(url).json()
+    assert len(saved) == 1
+    assert saved[0]["title"] == "ویرایش"
+    assert CLIENT.delete(f"{url}/{item['id']}").status_code == 204
+    assert CLIENT.post(url, json=[item]).status_code == 204
+    assert CLIENT.get(url).json() == []

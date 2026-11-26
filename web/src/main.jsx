@@ -15,6 +15,17 @@ const priceMessages = {
 const currency = new Intl.NumberFormat('fa-IR');
 const SAMPLE = '/sample-headphones.jpg';
 const HISTORY_KEY = 'ai-listing-studio.listing-history.v1';
+async function historyApi(method, suffix = '', body) {
+  const response = await fetch('/api/history' + suffix, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('History request failed');
+  return response.status === 204 ? undefined : response.json();
+}
+
 const historyDate = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short' });
 
 function readHistory() {
@@ -111,7 +122,10 @@ function App() {
   const [details, setDetails] = useState(initialDetails);
   const [image, setImage] = useState(null);
   const [studio, setStudio] = useState(null);
-  const [history, setHistory] = useState(readHistory);
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const historyQueue = useRef([]);
+  const historySaving = useRef(false);
   const latestHistory = useRef(history);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyError, setHistoryError] = useState(false);
@@ -142,26 +156,72 @@ function App() {
     };
   }, []);
 
+  async function flushHistory() {
+    if (historySaving.current) return;
+    historySaving.current = true;
+    try {
+      while (historyQueue.current.length) {
+        await historyQueue.current[0]();
+        historyQueue.current.shift();
+      }
+      setHistoryError(false);
+    } catch {
+      setHistoryError(true);
+    } finally {
+      historySaving.current = false;
+    }
+  }
+
+  function enqueueHistory(operation) {
+    historyQueue.current.push(operation);
+    void flushHistory();
+  }
+
   function updateHistory(change) {
     const items = change(latestHistory.current);
     latestHistory.current = items;
     setHistory(items);
+  }
+
+  async function loadSavedHistory() {
+    setHistoryLoading(true);
     try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(items));
+      const legacy = readHistory();
+      if (legacy.length) {
+        await historyApi('POST', '', legacy);
+        try {
+          localStorage.removeItem(HISTORY_KEY);
+        } catch {
+          // The server deduplicates legacy IDs if storage cannot be cleared.
+        }
+      }
+      const saved = await historyApi('GET');
+      updateHistory(() => saved);
       setHistoryError(false);
     } catch {
       setHistoryError(true);
+    } finally {
+      setHistoryLoading(false);
     }
   }
 
+  useEffect(() => {
+    void loadSavedHistory();
+  }, []);
+
   function editListing(field, value) {
-    updateHistory(items => items.map(item => item.id === activeId ? { ...item, [field]: value } : item));
+    const id = activeId;
+    updateHistory(items => items.map(item => item.id === id ? { ...item, [field]: value } : item));
+    enqueueHistory(() => historyApi('PATCH', '/' + id, { field, value }));
   }
 
   function removeListing(id) {
     if (!window.confirm('این آگهی از تاریخچه حذف شود؟')) return;
-    updateHistory(items => items.filter(item => item.id !== id));
-    if (activeId === id) setActiveId(null);
+    enqueueHistory(async () => {
+      await historyApi('DELETE', '/' + id);
+      updateHistory(items => items.filter(item => item.id !== id));
+      setActiveId(current => current === id ? null : current);
+    });
   }
 
   function openListing(id) {
@@ -251,6 +311,7 @@ function App() {
           priceSearchUrl: similarPriceSearch(details),
         };
         updateHistory(items => [saved, ...items]);
+        enqueueHistory(() => historyApi('POST', '', [saved]));
         setActiveId(saved.id);
         requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
       }
@@ -309,11 +370,16 @@ function App() {
       </div>
     </header>
     <main>
-      {historyError && <p className="error" role="alert">تغییرات در مرورگر ذخیره نشد. تا وقتی این صفحه باز است در دسترس‌اند.</p>}
+      {historyError && <div className="error" role="alert">
+        دسترسی به تاریخچه یا ذخیرهٔ تغییرات ناموفق بود.
+        <Button className="outline" onClick={() => historyQueue.current.length ? flushHistory() : loadSavedHistory()}>
+          تلاش دوباره
+        </Button>
+      </div>}
       <section id="listing-history" className="panel history-panel" aria-labelledby="history-title" hidden={!historyOpen}>
         <h2 id="history-title">تاریخچهٔ آگهی‌ها</h2>
-        <p className="mode">متن آگهی‌ها در همین مرورگر ذخیره می‌شود.</p>
-        {history.length ? <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
+        <p className="mode">متن آگهی‌ها در پایگاه دادهٔ محلی برنامه ذخیره می‌شود.</p>
+        {historyLoading ? <p className="mode">در حال خواندن تاریخچه…</p> : history.length ? <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
           {history.map(item => <li key={item.id}>
             <div className="history-label">
               <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
@@ -399,7 +465,7 @@ function App() {
             </details>
             {modeMessage && <p className="mode" role="status">{modeMessage}</p>}
             {error.listing && <p className="error" role="alert"><CircleAlert size={17} />{error.listing}</p>}
-            <button type="submit" className="button primary full" disabled={!image || !!busy || !status.ready}>
+            <button type="submit" className="button primary full" disabled={!image || !!busy || historyLoading || !status.ready}>
               {busy === 'listing' ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={18} />}
               {busy === 'listing' ? 'در حال ساخت آگهی' : 'تولید آگهی'}
             </button>

@@ -5,3 +5,5 @@ __pycache__/
 .ruff_cache/
 *.pyc
 web/node_modules/
+
+/data/
