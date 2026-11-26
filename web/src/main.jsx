@@ -4,6 +4,7 @@ import {
   ArrowDownToLine, ArrowLeft, Camera, CircleAlert, ExternalLink, FileText, History, ImagePlus, ImageUp,
   LoaderCircle, Plus, Sparkles, Trash2,
 } from 'lucide-react';
+import { readDraft, saveDraft } from './draft';
 import './style.css';
 
 const initialDetails = { category: '', brand: '', model: '', condition: 'unknown', city: '', notes: '' };
@@ -155,6 +156,8 @@ function App() {
   }, [historyOpen]);
   const [historyError, setHistoryError] = useState(false);
   const [activeId, setActiveId] = useState(null);
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftError, setDraftError] = useState(false);
   const listing = history.find(item => item.id === activeId);
   const reference = listing?.historical_price_reference;
   const [busy, setBusy] = useState('');
@@ -180,6 +183,31 @@ function App() {
       request.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    readDraft().then(draft => {
+      if (!mounted || !draft) return;
+      setDetails({ ...initialDetails, ...draft.details });
+      setImage(draft.image);
+      setStudio(draft.studio);
+      setActiveId(draft.activeId);
+    }).catch(() => {
+      if (mounted) setDraftError(true);
+    }).finally(() => {
+      if (mounted) setDraftReady(true);
+    });
+    return () => { mounted = false; };
+  }, []);
+
+  const restoringPhotos = busy === 'restore';
+  useEffect(() => {
+    if (!draftReady || restoringPhotos) return;
+    const hasDraft = image || activeId || Object.keys(initialDetails)
+      .some(key => details[key] !== initialDetails[key]);
+    saveDraft(hasDraft ? { details, image, studio, activeId } : null)
+      .then(() => setDraftError(false), () => setDraftError(true));
+  }, [draftReady, restoringPhotos, details, image, studio, activeId]);
 
   async function flushHistory() {
     if (historySaving.current) return;
@@ -427,11 +455,12 @@ function App() {
         <div className="top-actions">
           <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
-          <Button icon={Plus} className="outline" onClick={reset}>آگهی جدید</Button>
+          <Button icon={Plus} className="outline" disabled={!draftReady} onClick={reset}>آگهی جدید</Button>
         </div>
       </div>
     </header>
     <main>
+      {draftError && <p className="error" role="alert">ذخیره یا بازیابی پیش‌نویس در این مرورگر انجام نشد.</p>}
       {historyError && <div className="error" role="alert">
         دسترسی به تاریخچه یا ذخیرهٔ تغییرات ناموفق بود.
         <Button className="outline" onClick={() => historyQueue.current.length ? flushHistory() : loadSavedHistory()}>
@@ -443,7 +472,7 @@ function App() {
         <p className="mode">متن، جزئیات و عکس آگهی‌ها در پایگاه دادهٔ محلی ذخیره می‌شن.</p>
         {historyLoading ? <p className="mode">در حال خواندن تاریخچه…</p> : history.length ? <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
           {history.map(item => <li key={item.id} aria-current={item.id === activeId ? 'true' : undefined}>
-            <button type="button" className="history-label" disabled={!!busy || savingHistory} onClick={() => openListing(item)}>
+            <button type="button" className="history-label" disabled={!draftReady || !!busy || savingHistory} onClick={() => openListing(item)}>
               <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
               {item.id === activeId && <span className="history-current">آگهی باز</span>}
               <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
@@ -456,7 +485,7 @@ function App() {
         <h1>آگهی فروش بساز</h1>
         <p>عکس کالا رو آماده کن، جزئیات رو بنویس و آگهی رو دانلود کن.</p>
       </div>
-      <div className="workspace">
+      <div className="workspace" inert={!draftReady}>
         <section className="panel photo-panel" aria-label="عکس محصول">
           <PanelTitle icon={Camera} title="عکس محصول" note="عکس اصلی و نسخهٔ استودیویی" />
           <input ref={fileInput} type="file" accept=".jpg,.jpeg,.png,.webp" hidden
