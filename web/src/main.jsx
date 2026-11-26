@@ -445,7 +445,7 @@ function App() {
 
   function field(name, label, placeholder, maxLength) {
     const required = name === 'category';
-    return <label>{label}{required && requiredMark}<input
+    return <label>{required ? <span className="required-label">{label}{requiredMark}</span> : label}<input
       required={required} aria-invalid={required && missingCategory}
       aria-describedby={required && missingCategory ? 'category-required' : undefined}
       value={details[name]} onChange={event => setDetails({ ...details, [name]: event.target.value })}
@@ -555,7 +555,7 @@ function App() {
           }}>
             <div className="form-grid">
               {field('category', 'دسته‌بندی', 'مثلاً هدفون بی‌سیم', 100)}
-              <label>وضعیت کالا{requiredMark}<select required value={details.condition}
+              <label><span className="required-label">وضعیت کالا{requiredMark}</span><select required value={details.condition}
                 aria-invalid={missingCondition} aria-describedby={missingCondition ? 'condition-required' : undefined}
                 onChange={event => setDetails({ ...details, condition: event.target.value })}>
                 <option value="" disabled>انتخاب وضعیت</option>

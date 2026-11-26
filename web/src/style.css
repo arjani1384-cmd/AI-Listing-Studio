@@ -221,4 +221,5 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
 }
 .history-label time { display: block; margin-top: 3px; color: var(--muted); font-size: .82rem; }
 
+.required-label { white-space: nowrap; }
 .required-mark { color: #b42318; }
