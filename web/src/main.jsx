@@ -426,15 +426,12 @@ function App() {
         <p className="mode">متن، جزئیات و عکس آگهی‌ها در پایگاه دادهٔ محلی ذخیره می‌شن.</p>
         {historyLoading ? <p className="mode">در حال خواندن تاریخچه…</p> : history.length ? <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
           {history.map(item => <li key={item.id} aria-current={item.id === activeId ? 'true' : undefined}>
-            <div className="history-label">
+            <button type="button" className="history-label" disabled={!!busy || savingHistory} onClick={() => openListing(item)}>
               <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
               {item.id === activeId && <span className="history-current">آگهی باز</span>}
               <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
-            </div>
-            <div className="history-actions">
-              <Button className="soft" disabled={!!busy || savingHistory} onClick={() => openListing(item)}>باز کردن</Button>
-              <Button icon={Trash2} className="outline" disabled={!!busy} onClick={() => removeListing(item.id)}>حذف</Button>
-            </div>
+            </button>
+            <Button icon={Trash2} className="outline history-delete" disabled={!!busy} onClick={() => removeListing(item.id)}>حذف</Button>
           </li>)}
         </ul> : <p className="mode">هنوز آگهی‌ای ذخیره نشده است.</p>}
       </section>

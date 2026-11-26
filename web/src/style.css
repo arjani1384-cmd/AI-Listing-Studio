@@ -166,7 +166,7 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 2s !important; }
 }
 
-.top-actions, .history-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .history-panel { margin-top: 20px; }
 .history-panel h2 { margin: 0; font-size: 1.15rem; }
 .history-list {
@@ -178,7 +178,18 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
-.history-list li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.history-list li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+.history-list li:not([aria-current]):has(.history-label:enabled:hover) { background: #f5f8f3; }
+.history-label::after { content: ''; position: absolute; inset: 0; }
+.history-delete { position: relative; z-index: 1; }
 .history-list li[aria-current="true"] {
   background: var(--soft);
   box-shadow: inset -3px 0 var(--green);
@@ -193,5 +204,13 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
   color: white;
   font-size: .75rem;
 }
-.history-label { min-width: 0; overflow-wrap: anywhere; }
+.history-label {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
 .history-label time { display: block; margin-top: 3px; color: var(--muted); font-size: .82rem; }
