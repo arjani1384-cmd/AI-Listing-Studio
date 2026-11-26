@@ -164,3 +164,29 @@ def groq_listing(jpeg: bytes, seller: Seller, key: str, model: str) -> dict:
         response.raise_for_status()
     payload = json.loads(response.json()["choices"][0]["message"]["content"])
     return {**normalize(payload, seller), "photo_mismatch": payload.get("photo_mismatch") is True}
+
+
+def ollama_listing(jpeg: bytes, seller: Seller, model: str) -> dict:
+    request = {
+        "model": model,
+        "messages": [
+            {
+                "role": "system",
+                "content": INSTRUCTIONS + "\nقیمت را همیشه null برگردان.",
+            },
+            {
+                "role": "user",
+                "content": json.dumps({"category": seller.category}, ensure_ascii=False),
+                "images": [base64.b64encode(jpeg).decode("ascii")],
+            },
+        ],
+        "stream": False,
+        "format": "json",
+        "options": {"temperature": 0, "num_predict": 400},
+    }
+    with httpx.Client(timeout=httpx.Timeout(240, connect=4), trust_env=False) as client:
+        response = client.post("http://127.0.0.1:11434/api/chat", json=request)
+        response.raise_for_status()
+    payload = json.loads(response.json()["message"]["content"])
+    payload["price"] = None
+    return {**normalize(payload, seller), "photo_mismatch": payload.get("photo_mismatch") is True}

@@ -266,3 +266,23 @@ def test_rejects_punctuation_category_and_validates_photos_on_upload(monkeypatch
     assert upload(details={**DETAILS, "model": "C3385XL"}).status_code == 200
     assert upload(b"not an image", path="/api/images/validate").status_code == 422
     assert upload(path="/api/images/validate").status_code == 204
+
+
+def test_local_provider_analyzes_photo_without_market_price(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "ollama")
+
+    def mock_chat(self, url, *, json):
+        assert url == "http://127.0.0.1:11434/api/chat"
+        assert json["model"] == "qwen2.5vl:3b"
+        assert json["messages"][1]["images"]
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"message": {"content": '{"visual_features":["blue"],"photo_mismatch":true}'}},
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", mock_chat)
+    result = upload().json()
+    assert "رنگ آبی" in result["features"]
+    assert result["photo_mismatch"] is True
+    assert result["price"] is None

@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .history import router as history_router
 from .images import MAX_BYTES, ImageInputError, decode, studio_png, vision_jpeg
-from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing
+from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing, ollama_listing
 from .price_reference import historical_price_reference
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +44,7 @@ async def image_bytes(image: UploadFile) -> bytes:
 @app.get("/api/status")
 def status():
     mode, key, _ = provider_settings()
-    return {"mode": mode, "ready": mode == "demo" or (mode == "groq" and bool(key))}
+    return {"mode": mode, "ready": mode in {"demo", "ollama"} or (mode == "groq" and bool(key))}
 
 
 def decode_upload(data: bytes):
@@ -99,6 +99,22 @@ async def listing(image: Annotated[UploadFile, File()], details: Annotated[str, 
         mode, key, model = provider_settings()
         if mode == "demo":
             return demo_listing(seller)
+        if mode == "ollama":
+            try:
+                return ollama_listing(vision_jpeg(original), seller, "qwen2.5vl:3b")
+            except httpx.TimeoutException:
+                raise HTTPException(504, "تحلیل مدل محلی بیش از حد طول کشید.") from None
+            except httpx.HTTPStatusError as exc:
+                message = (
+                    "مدل محلی پیدا نشد. مدل تنظیم‌شده را در Ollama دانلود کن."
+                    if exc.response.status_code == 404
+                    else "Ollama نتوانست عکس را تحلیل کند."
+                )
+                raise HTTPException(502, message) from None
+            except httpx.HTTPError:
+                raise HTTPException(503, "به Ollama وصل نشدیم. برنامهٔ Ollama را باز کن.") from None
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise HTTPException(502, "پاسخ مدل محلی معتبر نبود.") from None
         if mode != "groq" or not key:
             raise HTTPException(503, "برای تولید آگهی، تنظیمات Groq را در فایل .env تکمیل کن.")
         try:
