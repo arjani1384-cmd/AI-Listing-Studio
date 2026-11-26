@@ -7,7 +7,7 @@ import {
 import { readDraft, saveDraft } from './draft';
 import './style.css';
 
-const initialDetails = { category: '', brand: '', model: '', condition: 'unknown', city: '', notes: '' };
+const initialDetails = { category: '', brand: '', model: '', condition: '', city: '', notes: '' };
 const priceMessages = {
   unavailable: 'برای این کالا بازهٔ قیمت پیشنهاد نشد.',
   missing_details: 'برای برآورد قیمت، جزئیات زیر را تکمیل کن.',
@@ -162,6 +162,10 @@ function App() {
   const reference = listing?.historical_price_reference;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState({ image: '', listing: '' });
+  const [validateListing, setValidateListing] = useState(false);
+  const missingCategory = validateListing && !details.category.trim();
+  const missingCondition = validateListing && !details.condition;
+  const missingImage = validateListing && !image;
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState({ mode: '', ready: false });
   const originalUrl = usePreview(image);
@@ -314,6 +318,7 @@ function App() {
     setActiveId(null);
     setBusy('');
     setError({ image: '', listing: '' });
+    setValidateListing(false);
   }
 
   function selectImage(file) {
@@ -437,10 +442,13 @@ function App() {
   }
 
   function field(name, label, placeholder, maxLength) {
-    return <label>{label}<input
+    const required = name === 'category';
+    return <label>{label}{required && ' *'}<input
+      required={required} aria-invalid={required && missingCategory}
+      aria-describedby={required && missingCategory ? 'category-required' : undefined}
       value={details[name]} onChange={event => setDetails({ ...details, [name]: event.target.value })}
       placeholder={placeholder} maxLength={maxLength} dir="auto"
-    /></label>;
+    />{required && missingCategory && <span id="category-required" className="error" role="alert">دسته‌بندی کالا رو وارد کن.</span>}</label>;
   }
 
   const modeMessage = {
@@ -491,7 +499,7 @@ function App() {
       </div>
       <div className="workspace" inert={!draftReady}>
         <section className="panel photo-panel" aria-label="عکس محصول">
-          <PanelTitle icon={Camera} title="عکس محصول" note="عکس اصلی و نسخهٔ استودیویی" />
+          <PanelTitle icon={Camera} title="عکس محصول *" note="عکس اصلی و نسخهٔ استودیویی" />
           <input ref={fileInput} type="file" accept=".jpg,.jpeg,.png,.webp" hidden
             onChange={event => {
               selectImage(event.target.files[0]);
@@ -532,20 +540,27 @@ function App() {
               {busy === 'sample' ? <LoaderCircle className="spin" size={18} /> : <ArrowLeft size={18} />}
             </button>
           </>}
+          {missingImage && <p className="error" role="alert">برای تولید آگهی یه عکس انتخاب کن.</p>}
           {error.image && <p className="error" role="alert"><CircleAlert size={17} />{error.image}</p>}
         </section>
 
         <section className="panel details-panel" aria-label="جزئیات کالا">
           <PanelTitle icon={FileText} title="جزئیات کالا" note="اطلاعات دقیق‌تر به متن و برآورد قیمت کمک می‌کنه." />
-          <form onSubmit={event => { event.preventDefault(); generate('listing'); }}>
+          <form noValidate onSubmit={event => {
+            event.preventDefault();
+            setValidateListing(true);
+            if (image && details.category.trim() && details.condition) generate('listing');
+          }}>
             <div className="form-grid">
               {field('category', 'دسته‌بندی', 'مثلاً هدفون بی‌سیم', 100)}
-              <label>وضعیت کالا<select value={details.condition}
+              <label>وضعیت کالا *<select required value={details.condition}
+                aria-invalid={missingCondition} aria-describedby={missingCondition ? 'condition-required' : undefined}
                 onChange={event => setDetails({ ...details, condition: event.target.value })}>
+                <option value="" disabled>انتخاب وضعیت</option>
                 <option value="unknown">نامشخص</option><option value="new">نو</option>
                 <option value="like_new">در حد نو</option><option value="used">دست‌دوم</option>
                 <option value="for_parts">برای قطعات</option>
-              </select></label>
+              </select>{missingCondition && <span id="condition-required" className="error" role="alert">وضعیت کالا رو انتخاب کن.</span>}</label>
               {field('brand', 'برند', 'مثلاً Sony', 80)}
               {field('model', 'مدل', 'مثلاً WH-1000XM5', 80)}
             </div>
@@ -558,7 +573,7 @@ function App() {
             </details>
             {modeMessage && <p className="mode" role="status">{modeMessage}</p>}
             {error.listing && <p className="error" role="alert"><CircleAlert size={17} />{error.listing}</p>}
-            <button type="submit" className="button primary full" disabled={!image || !!busy || historyLoading || !status.ready}>
+            <button type="submit" className="button primary full" disabled={!!busy || historyLoading || !status.ready}>
               {busy === 'listing' ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={18} />}
               {busy === 'listing' ? 'در حال ساخت آگهی' : listing ? 'تولید دوباره و جایگزینی متن' : 'تولید آگهی'}
             </button>

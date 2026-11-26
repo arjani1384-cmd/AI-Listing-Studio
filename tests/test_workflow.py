@@ -164,7 +164,7 @@ def test_seller_identity_and_notes_control_listing_copy():
 
 def test_historical_demo_price_is_calculated_and_model_specific(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "demo")
-    details = {"brand": "Apple", "model": "iPhone 13 128GB", "condition": "used"}
+    details = {**DETAILS, "brand": "Apple", "model": "iPhone 13 128GB"}
     result = upload(details=details).json()
     reference = result["historical_price_reference"]
     assert (reference["min"], reference["median"], reference["max"]) == (
@@ -250,3 +250,11 @@ def test_history_form_and_photos_round_trip(monkeypatch, tmp_path):
         assert fresh.get(url).json() == []
         assert fresh.get(f"{record}/photos/original").status_code == 404
         assert fresh.get(f"{record}/photos/studio").status_code == 404
+
+
+def test_listing_requires_category_and_explicit_condition(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "demo")
+    assert upload(details={"category": "  ", "condition": "used"}).status_code == 422
+    assert upload(details={"category": "صندلی"}).status_code == 422
+    assert upload(details={"category": "صندلی", "condition": ""}).status_code == 422
+    assert upload(details={"category": "صندلی", "condition": "unknown"}).status_code == 200

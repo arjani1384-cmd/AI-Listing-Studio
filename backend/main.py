@@ -76,6 +76,9 @@ async def listing(image: Annotated[UploadFile, File()], details: Annotated[str, 
             422, "اطلاعات کالا را بررسی کن. بعضی فیلدها نامعتبر یا بیش از اندازه طولانی‌اند."
         ) from None
 
+    if not seller.category or "condition" not in seller.model_fields_set:
+        raise HTTPException(422, "دسته‌بندی و وضعیت کالا را وارد کن.")
+
     def generate():
         try:
             original = decode(data)
