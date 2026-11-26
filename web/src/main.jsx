@@ -479,7 +479,9 @@ function App() {
       aria-describedby={required && missingCategory ? 'category-required' : undefined}
       value={details[name]} onChange={event => setDetails({ ...details, [name]: event.target.value })}
       placeholder={placeholder} maxLength={maxLength} dir="auto"
-    />{required && missingCategory && <span id="category-required" className="error" role="alert">نام دسته‌بندی کالا رو وارد کن.</span>}</label>;
+    />{required && missingCategory && <span id="category-required" className="error" role="alert">
+      {details.category.trim() ? 'یه دسته‌بندی معتبر وارد کن، مثلاً «کوله‌پشتی».' : 'دسته‌بندی کالا رو وارد کن.'}
+    </span>}</label>;
   }
 
   const modeMessage = {
