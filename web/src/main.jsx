@@ -239,8 +239,6 @@ function App() {
     setImage(null);
     setDetails({ ...initialDetails, ...item.details });
     setActiveId(item.id);
-    setHistoryOpen(false);
-    requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     if (!item.hasImage) return;
 
     const controller = new AbortController();
@@ -427,9 +425,10 @@ function App() {
         <h2 id="history-title">تاریخچهٔ آگهی‌ها</h2>
         <p className="mode">متن، جزئیات و عکس آگهی‌ها در پایگاه دادهٔ محلی ذخیره می‌شن.</p>
         {historyLoading ? <p className="mode">در حال خواندن تاریخچه…</p> : history.length ? <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
-          {history.map(item => <li key={item.id}>
+          {history.map(item => <li key={item.id} aria-current={item.id === activeId ? 'true' : undefined}>
             <div className="history-label">
               <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
+              {item.id === activeId && <span className="history-current">آگهی باز</span>}
               <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
             </div>
             <div className="history-actions">
