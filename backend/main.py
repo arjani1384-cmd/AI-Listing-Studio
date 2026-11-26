@@ -47,6 +47,19 @@ def status():
     return {"mode": mode, "ready": mode == "demo" or (mode == "groq" and bool(key))}
 
 
+def decode_upload(data: bytes):
+    try:
+        return decode(data)
+    except ImageInputError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@app.post("/api/images/validate", status_code=204)
+async def validate_image(image: Annotated[UploadFile, File()]):
+    await run_in_threadpool(decode_upload, await image_bytes(image))
+    return Response(status_code=204)
+
+
 @app.post("/api/studio")
 async def studio(image: Annotated[UploadFile, File()]):
     data = await image_bytes(image)
@@ -76,14 +89,13 @@ async def listing(image: Annotated[UploadFile, File()], details: Annotated[str, 
             422, "اطلاعات کالا را بررسی کن. بعضی فیلدها نامعتبر یا بیش از اندازه طولانی‌اند."
         ) from None
 
-    if not seller.category or "condition" not in seller.model_fields_set:
+    if not any(char.isalpha() for char in seller.category):
+        raise HTTPException(422, "نام دسته‌بندی کالا را وارد کن.")
+    if "condition" not in seller.model_fields_set:
         raise HTTPException(422, "دسته‌بندی و وضعیت کالا را وارد کن.")
 
     def generate():
-        try:
-            original = decode(data)
-        except ImageInputError as exc:
-            raise HTTPException(422, str(exc)) from None
+        original = decode_upload(data)
         mode, key, model = provider_settings()
         if mode == "demo":
             return demo_listing(seller)

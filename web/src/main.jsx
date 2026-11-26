@@ -167,7 +167,10 @@ function App() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState({ image: '', listing: '' });
   const [validateListing, setValidateListing] = useState(false);
-  const missingCategory = validateListing && !details.category.trim();
+  const validCategory = /\p{L}/u.test(details.category);
+  const missingCategory = validateListing && !validCategory;
+  const [photoWarning, setPhotoWarning] = useState(null);
+  const pendingListing = photoWarning && photoWarning.image === image && photoWarning.details === details ? photoWarning : null;
   const missingCondition = validateListing && !details.condition;
   const missingImage = validateListing && !image;
   const [dragging, setDragging] = useState(false);
@@ -323,16 +326,32 @@ function App() {
     setBusy('');
     setError({ image: '', listing: '' });
     setValidateListing(false);
+    setPhotoWarning(null);
   }
 
-  function selectImage(file) {
+  async function selectImage(file) {
     if (!file) return;
     if (!/\.(jpe?g|png|webp)$/i.test(file.name) || file.size === 0 || file.size > 10 * 1024 * 1024) {
       setError(current => ({ ...current, image: 'یک تصویر JPEG، PNG یا WebP سالم تا ۱۰ مگابایت انتخاب کن.' }));
       return;
     }
-    clearOutputs();
-    setImage(file);
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy('validate-image');
+    try {
+      await callApi('/api/images/validate', file, null, controller.signal);
+      if (request.current !== controller) return;
+      clearOutputs();
+      setImage(file);
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(current => ({ ...current, image: failure.message }));
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setBusy('');
+      }
+    }
   }
 
   function reset() {
@@ -355,7 +374,8 @@ function App() {
       }
       const blob = await response.blob();
       if (controller.signal.aborted) return;
-      selectImage(new File([blob], 'headphones.jpg', { type: 'image/jpeg' }));
+      clearOutputs();
+      setImage(new File([blob], 'headphones.jpg', { type: 'image/jpeg' }));
       setDetails({ ...initialDetails, category: 'هدفون بی‌سیم', condition: 'used' });
     } catch (failure) {
       if (!controller.signal.aborted) {
@@ -395,28 +415,9 @@ function App() {
           });
         }
       } else {
-        const saved = {
-          ...data,
-          id: listing?.id ?? crypto.randomUUID(),
-          createdAt: listing?.createdAt ?? Date.now(),
-          featureText: data.features.join('\n'),
-          priceSearchUrl: similarPriceSearch(details),
-          details,
-          hasImage: true,
-          hasStudio: !!studio,
-        };
-        updateHistory(items => listing
-          ? items.map(item => item.id === saved.id ? saved : item)
-          : [saved, ...items]);
-        const form = new FormData();
-        form.append('record', JSON.stringify(saved));
-        form.append('original', image);
-        if (studio) form.append('studio', studio, 'studio.png');
-        enqueueHistory(() => listing
-          ? historyApi('PUT', '/' + saved.id + '/with-photos', form)
-          : historyApi('POST', '/with-photos', form));
-        setActiveId(saved.id);
-        requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+        const { photo_mismatch: mismatch, ...result } = data;
+        if (mismatch === true) setPhotoWarning({ image, details, result });
+        else storeListing(result);
       }
     } catch (failure) {
       if (!controller.signal.aborted) {
@@ -429,6 +430,32 @@ function App() {
         request.current = null;
       }
     }
+  }
+
+  function storeListing(data) {
+    setPhotoWarning(null);
+    const saved = {
+      ...data,
+      id: listing?.id ?? crypto.randomUUID(),
+      createdAt: listing?.createdAt ?? Date.now(),
+      featureText: data.features.join('\n'),
+      priceSearchUrl: similarPriceSearch(details),
+      details,
+      hasImage: true,
+      hasStudio: !!studio,
+    };
+    updateHistory(items => listing
+      ? items.map(item => item.id === saved.id ? saved : item)
+      : [saved, ...items]);
+    const form = new FormData();
+    form.append('record', JSON.stringify(saved));
+    form.append('original', image);
+    if (studio) form.append('studio', studio, 'studio.png');
+    enqueueHistory(() => listing
+      ? historyApi('PUT', '/' + saved.id + '/with-photos', form)
+      : historyApi('POST', '/with-photos', form));
+    setActiveId(saved.id);
+    requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
   function saveListing() {
@@ -452,7 +479,7 @@ function App() {
       aria-describedby={required && missingCategory ? 'category-required' : undefined}
       value={details[name]} onChange={event => setDetails({ ...details, [name]: event.target.value })}
       placeholder={placeholder} maxLength={maxLength} dir="auto"
-    />{required && missingCategory && <span id="category-required" className="error" role="alert">دسته‌بندی کالا رو وارد کن.</span>}</label>;
+    />{required && missingCategory && <span id="category-required" className="error" role="alert">نام دسته‌بندی کالا رو وارد کن.</span>}</label>;
   }
 
   const modeMessage = {
@@ -559,7 +586,7 @@ function App() {
           <form noValidate onSubmit={event => {
             event.preventDefault();
             setValidateListing(true);
-            if (image && details.category.trim() && details.condition) generate('listing');
+            if (image && validCategory && details.condition && !pendingListing) generate('listing');
           }}>
             <div className="form-grid">
               {field('category', 'دسته‌بندی', 'مثلاً هدفون بی‌سیم', 100)}
@@ -583,7 +610,16 @@ function App() {
             </details>
             {modeMessage && <p className="mode" role="status">{modeMessage}</p>}
             {error.listing && <p className="error" role="alert"><CircleAlert size={17} />{error.listing}</p>}
-            <button type="submit" className="button primary full" disabled={!!busy || historyLoading || !status.ready}>
+            {pendingListing && <div className="error">
+              <div>
+                <p role="alert">این عکس احتمالاً با دسته‌بندی «{details.category}» هم‌خوانی نداره.</p>
+                <div className="photo-actions">
+                  <Button className="outline" onClick={() => fileInput.current.click()}>تغییر عکس</Button>
+                  <Button className="soft" disabled={!!busy} onClick={() => storeListing(pendingListing.result)}>ادامه با همین عکس</Button>
+                </div>
+              </div>
+            </div>}
+            <button type="submit" className="button primary full" disabled={!!busy || historyLoading || !status.ready || !!pendingListing}>
               {busy === 'listing' ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={18} />}
               {busy === 'listing' ? 'در حال ساخت آگهی' : listing ? 'تولید دوباره و جایگزینی متن' : 'تولید آگهی'}
             </button>

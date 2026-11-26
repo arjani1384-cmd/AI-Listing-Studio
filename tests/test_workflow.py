@@ -258,3 +258,11 @@ def test_listing_requires_category_and_explicit_condition(monkeypatch):
     assert upload(details={"category": "صندلی"}).status_code == 422
     assert upload(details={"category": "صندلی", "condition": ""}).status_code == 422
     assert upload(details={"category": "صندلی", "condition": "unknown"}).status_code == 200
+
+
+def test_rejects_punctuation_category_and_validates_photos_on_upload(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "demo")
+    assert upload(details={**DETAILS, "category": "؟؟؟ 123"}).status_code == 422
+    assert upload(details={**DETAILS, "model": "C3385XL"}).status_code == 200
+    assert upload(b"not an image", path="/api/images/validate").status_code == 422
+    assert upload(path="/api/images/validate").status_code == 204
