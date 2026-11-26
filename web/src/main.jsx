@@ -16,6 +16,7 @@ const priceMessages = {
 const currency = new Intl.NumberFormat('fa-IR');
 const SAMPLE = '/sample-headphones.jpg';
 const HISTORY_KEY = 'ai-listing-studio.listing-history.v1';
+const HISTORY_PAGE_SIZE = 20;
 const HISTORY_OPEN_KEY = 'ai-listing-studio.history-open';
 
 function readHistoryPreference() {
@@ -143,6 +144,7 @@ function App() {
   const [image, setImage] = useState(null);
   const [studio, setStudio] = useState(null);
   const [history, setHistory] = useState([]);
+  const [historyLimit, setHistoryLimit] = useState(HISTORY_PAGE_SIZE);
   const [historyLoading, setHistoryLoading] = useState(true);
   const historyQueue = useRef([]);
   const historySaving = useRef(false);
@@ -484,16 +486,22 @@ function App() {
       <section id="listing-history" className="panel history-panel" aria-labelledby="history-title" hidden={!historyOpen}>
         <h2 id="history-title">تاریخچهٔ آگهی‌ها</h2>
         <p className="mode">متن، جزئیات و عکس آگهی‌ها در پایگاه دادهٔ محلی ذخیره می‌شن.</p>
-        {historyLoading ? <p className="mode">در حال خواندن تاریخچه…</p> : history.length ? <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
-          {history.map(item => <li key={item.id} aria-current={item.id === activeId ? 'true' : undefined}>
-            <button type="button" className="history-label" disabled={!draftReady || !!busy || savingHistory} onClick={() => openListing(item)}>
-              <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
-              {item.id === activeId && <span className="history-current">آگهی باز</span>}
-              <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
-            </button>
-            <Button icon={Trash2} className="outline history-delete" disabled={!!busy} onClick={() => removeListing(item.id)}>حذف</Button>
-          </li>)}
-        </ul> : <p className="mode">هنوز آگهی‌ای ذخیره نشده است.</p>}
+        {historyLoading ? <p className="mode">در حال خواندن تاریخچه…</p> : history.length ? <>
+          <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
+            {history.slice(0, historyLimit).map(item => <li key={item.id} aria-current={item.id === activeId ? 'true' : undefined}>
+              <button type="button" className="history-label" disabled={!draftReady || !!busy || savingHistory} onClick={() => openListing(item)}>
+                <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
+                {item.id === activeId && <span className="history-current">آگهی باز</span>}
+                <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
+              </button>
+              <Button icon={Trash2} className="outline history-delete" disabled={!!busy} onClick={() => removeListing(item.id)}>حذف</Button>
+            </li>)}
+          </ul>
+          {history.length > historyLimit && <Button className="outline history-more"
+            onClick={() => setHistoryLimit(limit => limit + HISTORY_PAGE_SIZE)}>
+            نمایش آگهی‌های قدیمی‌تر
+          </Button>}
+        </> : <p className="mode">هنوز آگهی‌ای ذخیره نشده است.</p>}
       </section>
       <div className="intro">
         <h1>آگهی فروش بساز</h1>

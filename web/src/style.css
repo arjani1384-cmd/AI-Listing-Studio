@@ -184,6 +184,7 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
+.history-more { margin-block-start: 10px; }
 .history-list li {
   position: relative;
   display: grid;
