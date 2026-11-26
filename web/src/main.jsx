@@ -498,10 +498,10 @@ function App() {
   return <>
     <header className="topbar">
       <div className="top-inner">
-        <a className="brand" href="/" aria-label="استودیو آگهی، صفحهٔ اصلی">
-          <span className="brand-icon"><Camera size={23} strokeWidth={1.8} /></span>
+        <div className="brand">
+          <span className="brand-icon" aria-hidden="true"><Camera size={23} strokeWidth={1.8} /></span>
           <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
-        </a>
+        </div>
         <div className="top-actions">
           <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
