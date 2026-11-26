@@ -122,6 +122,8 @@ async function callApi(path, image, details, signal) {
   return response;
 }
 
+const requiredMark = <span className="required-mark" aria-hidden="true"> *</span>;
+
 function PanelTitle({ icon: Icon, title, note }) {
   return <div className="panel-heading">
     <span className="icon-chip"><Icon size={20} strokeWidth={1.8} /></span>
@@ -443,7 +445,7 @@ function App() {
 
   function field(name, label, placeholder, maxLength) {
     const required = name === 'category';
-    return <label>{label}{required && ' *'}<input
+    return <label>{label}{required && requiredMark}<input
       required={required} aria-invalid={required && missingCategory}
       aria-describedby={required && missingCategory ? 'category-required' : undefined}
       value={details[name]} onChange={event => setDetails({ ...details, [name]: event.target.value })}
@@ -499,7 +501,7 @@ function App() {
       </div>
       <div className="workspace" inert={!draftReady}>
         <section className="panel photo-panel" aria-label="عکس محصول">
-          <PanelTitle icon={Camera} title="عکس محصول *" note="عکس اصلی و نسخهٔ استودیویی" />
+          <PanelTitle icon={Camera} title={<>عکس محصول{requiredMark}</>} note="عکس اصلی و نسخهٔ استودیویی" />
           <input ref={fileInput} type="file" accept=".jpg,.jpeg,.png,.webp" hidden
             onChange={event => {
               selectImage(event.target.files[0]);
@@ -553,7 +555,7 @@ function App() {
           }}>
             <div className="form-grid">
               {field('category', 'دسته‌بندی', 'مثلاً هدفون بی‌سیم', 100)}
-              <label>وضعیت کالا *<select required value={details.condition}
+              <label>وضعیت کالا{requiredMark}<select required value={details.condition}
                 aria-invalid={missingCondition} aria-describedby={missingCondition ? 'condition-required' : undefined}
                 onChange={event => setDetails({ ...details, condition: event.target.value })}>
                 <option value="" disabled>انتخاب وضعیت</option>
