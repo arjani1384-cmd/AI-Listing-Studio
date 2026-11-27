@@ -24,6 +24,14 @@ class HistoryEdit(BaseModel):
     value: Annotated[str, Field(max_length=3000)]
 
 
+ReferencePrice = Annotated[int, Field(strict=True, ge=1, le=1_000_000_000_000)]
+
+
+class ReferencePriceEdit(BaseModel):
+    field: Literal["reference_price_toman"]
+    value: ReferencePrice | None
+
+
 class HistoricalSample(BaseModel):
     label: str
     price: int
@@ -54,6 +62,7 @@ class HistoryItem(BaseModel):
     hasImage: bool = False
     hasStudio: bool = False
     demo: bool = False
+    reference_price_toman: ReferencePrice | None = None
     price: Price | None = None
     price_status: str = "unavailable"
     price_disclaimer: str = ""
@@ -210,9 +219,9 @@ def get_photo(item_id: UUID, kind: Literal["original", "studio"]):
 
 
 @router.patch("/{item_id}", status_code=204)
-def edit_history(item_id: UUID, edit: HistoryEdit):
+def edit_history(item_id: UUID, edit: HistoryEdit | ReferencePriceEdit):
     limits = {"title": 270, "description": 3000, "featureText": 2000}
-    if len(edit.value) > limits[edit.field]:
+    if isinstance(edit, HistoryEdit) and len(edit.value) > limits[edit.field]:
         raise HTTPException(422, "History field is too long")
     with history_db() as db:
         db.execute("BEGIN IMMEDIATE")

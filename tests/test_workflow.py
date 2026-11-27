@@ -245,6 +245,14 @@ def test_history_form_and_photos_round_trip(monkeypatch, tmp_path):
             response = fresh.get(f"{record}/photos/{kind}")
             assert response.content == content
             assert response.headers["content-type"] == media
+        for invalid in (0, -1, "2000000"):
+            edit = {"field": "reference_price_toman", "value": invalid}
+            assert fresh.patch(record, json=edit).status_code == 422
+        edit = {"field": "reference_price_toman", "value": 2_000_000}
+        assert fresh.patch(record, json=edit).status_code == 204
+        assert fresh.get(url).json()[0]["reference_price_toman"] == 2_000_000
+        assert fresh.patch(record, json={**edit, "value": None}).status_code == 204
+        assert fresh.get(url).json()[0]["reference_price_toman"] is None
         assert fresh.delete(record).status_code == 204
         assert fresh.post(f"{url}/with-photos", **request).status_code == 204
         assert fresh.get(url).json() == []

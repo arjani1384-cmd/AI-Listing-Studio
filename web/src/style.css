@@ -268,3 +268,5 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
   outline-offset: 1px;
 }
 :is(input, select)[aria-invalid="true"] { border-color: #b42318; }
+
+.reference-form { margin-block-start: 14px; }

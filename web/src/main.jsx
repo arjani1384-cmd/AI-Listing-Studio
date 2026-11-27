@@ -19,6 +19,71 @@ const HISTORY_KEY = 'ai-listing-studio.listing-history.v1';
 const HISTORY_PAGE_SIZE = 20;
 const HISTORY_OPEN_KEY = 'ai-listing-studio.history-open';
 
+const referencePercentages = {
+  new: [90, 100],
+  like_new: [75, 90],
+  used: [50, 75],
+  for_parts: [10, 35],
+};
+
+function referenceEstimate(listing) {
+  const reference = listing.reference_price_toman;
+  const percentages = referencePercentages[listing.details?.condition];
+  if (!reference || !percentages) return null;
+  const [low, high] = percentages;
+  return {
+    min_toman: Math.max(1, Math.floor(reference * low / 100)),
+    max_toman: Math.ceil(reference * high / 100),
+    basis: `${low} تا ${high}٪ از قیمت نسخهٔ نو که وارد کردی (${currency.format(reference)} تومان)`,
+    assumptions: [],
+  };
+}
+
+const referenceDisclaimer = 'پیشنهاد بر اساس درصدهای ثابت و قیمت واردشدهٔ شماست. قیمت روز بازار استعلام نشده.';
+
+function ReferencePricing({ listing, onChange }) {
+  const [error, setError] = useState('');
+  const estimate = referenceEstimate(listing);
+
+  return <>
+    {estimate && <>
+      <strong className="amount">{currency.format(estimate.min_toman)} تا {currency.format(estimate.max_toman)} تومان</strong>
+      <p>{estimate.basis}</p>
+      <p className="mode">{referenceDisclaimer}</p>
+    </>}
+    <form className="reference-form" noValidate onSubmit={event => {
+      event.preventDefault();
+      const text = new FormData(event.currentTarget).get('reference');
+      const digits = text.trim().replace(/[۰-۹]/g, char => '۰۱۲۳۴۵۶۷۸۹'.indexOf(char))
+        .replace(/[٠-٩]/g, char => '٠١٢٣٤٥٦٧٨٩'.indexOf(char)).replace(/[,٬،\s]/g, '');
+      const amount = Number(digits);
+      if (!/^\d+$/.test(digits) || amount < 1 || amount > 1_000_000_000_000) {
+        setError('قیمت مرجع رو به‌صورت عدد صحیح بین ۱ تا یک تریلیون تومان وارد کن.');
+        return;
+      }
+      setError('');
+      onChange(amount);
+    }}>
+      <label>قیمت مرجع نسخهٔ نو (تومان)
+        <input name="reference" inputMode="numeric" dir="ltr" maxLength={24}
+          defaultValue={listing.reference_price_toman ?? ''} placeholder="مثلاً ۲٬۵۰۰٬۰۰۰"
+          aria-invalid={!!error} aria-describedby={error ? 'reference-error' : undefined}
+          onChange={() => setError('')} />
+      </label>
+      {error && <p id="reference-error" className="error" role="alert">{error}</p>}
+      <div className="photo-actions">
+        <button type="submit" className="button soft">محاسبهٔ بازه</button>
+        {estimate && <Button className="plain" onClick={event => {
+          event.currentTarget.form.reset();
+          event.currentTarget.form.elements.reference.value = '';
+          setError('');
+          onChange(null);
+        }}>پاک کردن قیمت مرجع</Button>}
+      </div>
+    </form>
+  </>;
+}
+
 function readHistoryPreference() {
   try {
     return localStorage.getItem(HISTORY_OPEN_KEY) === 'true';
@@ -464,7 +529,9 @@ function App() {
   }
 
   function saveListing() {
-    const { title, description, featureText, price, price_disclaimer: disclaimer } = listing;
+    const { title, description, featureText } = listing;
+    const price = listing.price ?? referenceEstimate(listing);
+    const disclaimer = listing.price ? listing.price_disclaimer : referenceDisclaimer;
     const parts = [title.trim(), description.trim(), featureText.trim()];
     if (price) {
       parts.push(
@@ -657,7 +724,12 @@ function App() {
               <p>اطمینان {listing.price.confidence === 'medium' ? 'متوسط' : 'پایین'}</p>
               {listing.price.assumptions.length > 0 && <ul>{listing.price.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul>}
               <p className="mode">{listing.price_disclaimer}</p>
-            </> : !reference && <p>{priceMessages[listing.price_status]}</p>}
+            </> : !reference && !referenceEstimate(listing) && <p>{priceMessages[listing.price_status]}</p>}
+            {!listing.price && referencePercentages[listing.details?.condition] &&
+              <ReferencePricing key={listing.id} listing={listing}
+                onChange={value => editListing('reference_price_toman', value)} />}
+            {!listing.price && !referencePercentages[listing.details?.condition] &&
+              <p className="mode">برای محاسبه با قیمت مرجع، وضعیت کالا رو مشخص کن و آگهی رو دوباره بساز.</p>}
             {listing.questions.length > 0 && <ul>{listing.questions.map(question => <li key={question}>{question}</li>)}</ul>}
             {reference && <section aria-label="نمونه‌های تاریخی">
                 <h4>دموی قیمت با نمونه‌های تاریخی</h4>
