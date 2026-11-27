@@ -32,7 +32,6 @@ def test_supported_formats_and_demo(monkeypatch, kind):
     response = upload(images.encode(image, kind))
     assert response.status_code == 200
     assert response.json()["demo"]
-    assert response.json()["price_status"] == "unavailable"
     assert "دست‌دوم" in response.json()["description"]
 
 
@@ -52,7 +51,7 @@ def test_no_key_does_not_send(monkeypatch):
     assert upload().status_code == 503
 
 
-def test_groq_packet_and_valid_price(monkeypatch):
+def test_groq_packet_ignores_provider_price(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "groq")
     monkeypatch.setenv("GROQ_API_KEY", "test-only")
     original_client = httpx.Client
@@ -76,36 +75,7 @@ def test_groq_packet_and_valid_price(monkeypatch):
     response = upload()
     assert response.status_code == 200
     assert response.json()["features"] == ["رنگ مشکی"]
-    assert response.json()["price"]["max_toman"] == 2000
-    assert response.json()["price_status"] == "available"
-
-
-@pytest.mark.parametrize("invalid", ["1000", 1000.0, True, 2001])
-def test_invalid_price_retains_listing(monkeypatch, invalid):
-    monkeypatch.setenv("AI_PROVIDER", "groq")
-    monkeypatch.setenv("GROQ_API_KEY", "test-only")
-
-    def fake(jpeg, seller, key, model):
-        return listings.normalize(
-            {**LISTING, "price": {**PRICE, "min_toman": invalid}},
-            seller,
-        )
-
-    monkeypatch.setattr(main, "groq_listing", fake)
-    response = upload()
-    assert response.status_code == 200
-    assert response.json()["title"] == "هدفون مدل الف"
-    assert response.json()["price"] is None
-    assert response.json()["price_status"] == "invalid"
-
-
-def test_incomplete_seller_context_discards_price():
-    result = listings.normalize(
-        {**LISTING, "price": PRICE}, listings.Seller(category="هدفون", condition="used")
-    )
-    assert result["price_status"] == "missing_details"
-    assert result["price"] is None
-    assert "برند یا مدل کالا چیست؟" in result["questions"]
+    assert "price" not in response.json()
 
 
 def test_transform_limits_ai_dimensions_and_strips_metadata():
@@ -157,26 +127,6 @@ def test_seller_identity_and_notes_control_listing_copy():
         "کیف لپ‌تاپ CAT C33835XL برای فروش عرضه می‌شود.\nوضعیت: دست‌دوم.\nبند اصلی همراه کیف است."
     )
     assert result["features"] == ["رنگ مشکی", "جیب زیپ‌دار"]
-    assert result["questions"] == []
-    assert result["price_status"] == "unavailable"
-    assert result["price"] is None
-
-
-def test_historical_demo_price_is_calculated_and_model_specific(monkeypatch):
-    monkeypatch.setenv("AI_PROVIDER", "demo")
-    details = {**DETAILS, "brand": "Apple", "model": "iPhone 13 128GB"}
-    result = upload(details=details).json()
-    reference = result["historical_price_reference"]
-    assert (reference["min"], reference["median"], reference["max"]) == (
-        49_000_000,
-        75_000_000,
-        78_000_000,
-    )
-    assert "ناموجود" in reference["notice"]
-    assert len({sample["url"] for sample in reference["samples"]}) == 3
-    assert result["price"] is None
-    for change in ({"model": "iPhone 13 256GB"}, {"condition": "new"}):
-        assert upload(details={**details, **change}).json()["historical_price_reference"] is None
 
 
 def test_sqlite_history_migration_edit_and_delete(monkeypatch, tmp_path):
@@ -187,7 +137,8 @@ def test_sqlite_history_migration_edit_and_delete(monkeypatch, tmp_path):
         "title": "آگهی قبلی",
         "description": "متن",
         "featureText": "",
-        "questions": [],
+        "questions": ["برند یا مدل کالا چیست؟"],
+        "reference_price_toman": 2000000,
     }
     url = "/api/history"
     assert CLIENT.post(url, json=[item]).status_code == 204
@@ -213,7 +164,8 @@ def test_history_form_and_photos_round_trip(monkeypatch, tmp_path):
         "title": "عنوان",
         "description": "متن",
         "featureText": "",
-        "questions": [],
+        "questions": ["برند یا مدل کالا چیست؟"],
+        "reference_price_toman": 2000000,
         "details": {
             **DETAILS,
             "brand": "Sony",
@@ -236,6 +188,8 @@ def test_history_form_and_photos_round_trip(monkeypatch, tmp_path):
 
     with TestClient(main.app) as fresh:
         (saved,) = fresh.get(url).json()
+        assert "reference_price_toman" not in saved
+        assert "questions" not in saved
         assert saved["details"] == item["details"]
         assert saved["hasImage"] and saved["hasStudio"]
         for kind, content, media in (
@@ -245,14 +199,6 @@ def test_history_form_and_photos_round_trip(monkeypatch, tmp_path):
             response = fresh.get(f"{record}/photos/{kind}")
             assert response.content == content
             assert response.headers["content-type"] == media
-        for invalid in (0, -1, "2000000"):
-            edit = {"field": "reference_price_toman", "value": invalid}
-            assert fresh.patch(record, json=edit).status_code == 422
-        edit = {"field": "reference_price_toman", "value": 2_000_000}
-        assert fresh.patch(record, json=edit).status_code == 204
-        assert fresh.get(url).json()[0]["reference_price_toman"] == 2_000_000
-        assert fresh.patch(record, json={**edit, "value": None}).status_code == 204
-        assert fresh.get(url).json()[0]["reference_price_toman"] is None
         assert fresh.delete(record).status_code == 204
         assert fresh.post(f"{url}/with-photos", **request).status_code == 204
         assert fresh.get(url).json() == []
@@ -293,35 +239,3 @@ def test_local_provider_analyzes_photo_without_market_price(monkeypatch):
     result = upload().json()
     assert "رنگ آبی" in result["features"]
     assert result["photo_mismatch"] is True
-    assert result["price"] is None
-
-
-@pytest.mark.parametrize(
-    ("estimate", "mismatch", "expected_status"),
-    [
-        ({"min_toman": 800_000, "max_toman": 1_100_000}, False, "available"),
-        ({"min_toman": 1_100_000, "max_toman": 800_000}, False, "invalid"),
-        ({"min_toman": 800_000, "max_toman": 1_100_000}, True, "unavailable"),
-    ],
-)
-def test_local_price_range(monkeypatch, estimate, mismatch, expected_status):
-    monkeypatch.setenv("AI_PROVIDER", "ollama")
-
-    def mock_chat(self, url, *, json):
-        assert "model" in json["messages"][1]["content"]
-        return httpx.Response(
-            200,
-            request=httpx.Request("POST", url),
-            json={"message": {"content": dumps_estimate}},
-        )
-
-    dumps_estimate = json.dumps({"price": estimate, "photo_mismatch": mismatch})
-    monkeypatch.setattr(httpx.Client, "post", mock_chat)
-    result = upload().json()
-    assert result["price_status"] == expected_status
-    if expected_status == "available":
-        assert result["price"]["confidence"] == "low"
-        assert result["price"]["min_toman"] == estimate["min_toman"]
-        assert result["price"]["max_toman"] == estimate["max_toman"]
-    else:
-        assert result["price"] is None

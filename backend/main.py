@@ -15,7 +15,6 @@ from starlette.concurrency import run_in_threadpool
 from .history import router as history_router
 from .images import MAX_BYTES, ImageInputError, decode, studio_png, vision_jpeg
 from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing, ollama_listing
-from .price_reference import historical_price_reference
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
@@ -142,8 +141,7 @@ async def listing(image: Annotated[UploadFile, File()], details: Annotated[str, 
                 502, "پاسخ Groq برای ساخت آگهی معتبر نبود. دوباره تلاش کن."
             ) from None
 
-    result = await run_in_threadpool(generate)
-    return {**result, "historical_price_reference": historical_price_reference(seller)}
+    return await run_in_threadpool(generate)
 
 
 DIST = ROOT / "web" / "dist"

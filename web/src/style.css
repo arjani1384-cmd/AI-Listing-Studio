@@ -147,19 +147,12 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
 .photo-actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 11px; }
 .result-panel { margin-top: 20px; scroll-margin-top: 14px; }
 .result-panel > .panel-heading:last-child { margin-bottom: 0; }
-.result-grid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 .editor { display: grid; gap: 11px; }
 .editor .button { justify-self: start; }
-.price { padding: 16px; background: var(--soft); border-radius: 11px; overflow-wrap: anywhere; }
-.price h3 { font-size: 1rem; margin-bottom: 6px; }
-.price p, .price li { font-size: .86rem; line-height: 1.8; }
-.price ul { padding-inline-start: 20px; margin-bottom: 0; }
-.price-search { margin-top: 12px; }
-.amount { display: block; color: var(--green); margin-bottom: 6px; }
 .spin { animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 730px) {
-  .workspace, .result-grid { grid-template-columns: minmax(0, 1fr); }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
   .top-inner, main { padding-inline: 15px; }
   .panel { padding: 16px; }
   .intro { padding-block: 23px 18px; }
@@ -268,5 +261,3 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
   outline-offset: 1px;
 }
 :is(input, select)[aria-invalid="true"] { border-color: #b42318; }
-
-.reference-form { margin-block-start: 14px; }

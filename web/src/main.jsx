@@ -1,88 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, ExternalLink, FileText, History, ImagePlus, ImageUp,
+  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, FileText, History, ImagePlus, ImageUp,
   LoaderCircle, Plus, Sparkles, Trash2,
 } from 'lucide-react';
 import { readDraft, saveDraft } from './draft';
 import './style.css';
 
 const initialDetails = { category: '', brand: '', model: '', condition: '', city: '', notes: '' };
-const priceMessages = {
-  unavailable: 'برای این کالا بازهٔ قیمت پیشنهاد نشد.',
-  missing_details: 'برای برآورد قیمت، جزئیات زیر را تکمیل کن.',
-  invalid: 'بازهٔ قیمت دریافتی معتبر نبود.',
-};
-const currency = new Intl.NumberFormat('fa-IR');
 const SAMPLE = '/sample-headphones.jpg';
 const HISTORY_KEY = 'ai-listing-studio.listing-history.v1';
 const HISTORY_PAGE_SIZE = 20;
 const HISTORY_OPEN_KEY = 'ai-listing-studio.history-open';
-
-const referencePercentages = {
-  new: [90, 100],
-  like_new: [75, 90],
-  used: [50, 75],
-  for_parts: [10, 35],
-};
-
-function referenceEstimate(listing) {
-  const reference = listing.reference_price_toman;
-  const percentages = referencePercentages[listing.details?.condition];
-  if (!reference || !percentages) return null;
-  const [low, high] = percentages;
-  return {
-    min_toman: Math.max(1, Math.floor(reference * low / 100)),
-    max_toman: Math.ceil(reference * high / 100),
-    basis: `${low} تا ${high}٪ از قیمت نسخهٔ نو که وارد کردی (${currency.format(reference)} تومان)`,
-    assumptions: [],
-  };
-}
-
-const referenceDisclaimer = 'پیشنهاد بر اساس درصدهای ثابت و قیمت واردشدهٔ شماست. قیمت روز بازار استعلام نشده.';
-
-function ReferencePricing({ listing, onChange }) {
-  const [error, setError] = useState('');
-  const estimate = referenceEstimate(listing);
-
-  return <>
-    {estimate && <>
-      <strong className="amount">{currency.format(estimate.min_toman)} تا {currency.format(estimate.max_toman)} تومان</strong>
-      <p>{estimate.basis}</p>
-      <p className="mode">{referenceDisclaimer}</p>
-    </>}
-    <form className="reference-form" noValidate onSubmit={event => {
-      event.preventDefault();
-      const text = new FormData(event.currentTarget).get('reference');
-      const digits = text.trim().replace(/[۰-۹]/g, char => '۰۱۲۳۴۵۶۷۸۹'.indexOf(char))
-        .replace(/[٠-٩]/g, char => '٠١٢٣٤٥٦٧٨٩'.indexOf(char)).replace(/[,٬،\s]/g, '');
-      const amount = Number(digits);
-      if (!/^\d+$/.test(digits) || amount < 1 || amount > 1_000_000_000_000) {
-        setError('قیمت مرجع رو به‌صورت عدد صحیح بین ۱ تا یک تریلیون تومان وارد کن.');
-        return;
-      }
-      setError('');
-      onChange(amount);
-    }}>
-      <label>قیمت مرجع نسخهٔ نو (تومان)
-        <input name="reference" inputMode="numeric" dir="ltr" maxLength={24}
-          defaultValue={listing.reference_price_toman ?? ''} placeholder="مثلاً ۲٬۵۰۰٬۰۰۰"
-          aria-invalid={!!error} aria-describedby={error ? 'reference-error' : undefined}
-          onChange={() => setError('')} />
-      </label>
-      {error && <p id="reference-error" className="error" role="alert">{error}</p>}
-      <div className="photo-actions">
-        <button type="submit" className="button soft">محاسبهٔ بازه</button>
-        {estimate && <Button className="plain" onClick={event => {
-          event.currentTarget.form.reset();
-          event.currentTarget.form.elements.reference.value = '';
-          setError('');
-          onChange(null);
-        }}>پاک کردن قیمت مرجع</Button>}
-      </div>
-    </form>
-  </>;
-}
 
 function readHistoryPreference() {
   try {
@@ -120,36 +49,13 @@ function readHistory() {
       typeof item.createdAt === 'number' && Math.abs(item.createdAt) <= 8.64e15 &&
       typeof item.title === 'string' &&
       typeof item.description === 'string' &&
-      typeof item.featureText === 'string' &&
-      Array.isArray(item.questions)
+      typeof item.featureText === 'string'
     ) : [];
   } catch {
     return [];
   }
 }
 
-
-const searchConditions = {
-  new: 'نو',
-  like_new: 'در حد نو',
-  used: 'دست دوم',
-  for_parts: 'برای قطعات',
-};
-
-function similarPriceSearch(details) {
-  const category = details.category.trim();
-  const brandAndModel = [details.brand, details.model]
-    .map(value => value.replaceAll('"', ' ').trim().replace(/\s+/g, ' '))
-    .filter(Boolean);
-  if (!category && !brandAndModel.length) return null;
-
-  const exactTerms = [...new Set(brandAndModel)].map(value => `"${value}"`);
-  const terms = [category, ...exactTerms, searchConditions[details.condition], details.city.trim(), 'قیمت']
-    .filter(Boolean);
-  const url = new URL('https://www.google.com/search');
-  url.searchParams.set('q', terms.join(' '));
-  return url.href;
-}
 
 function usePreview(blob) {
   const [url, setUrl] = useState('');
@@ -229,7 +135,6 @@ function App() {
   const [draftReady, setDraftReady] = useState(false);
   const [draftError, setDraftError] = useState(false);
   const listing = history.find(item => item.id === activeId);
-  const reference = listing?.historical_price_reference;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState({ image: '', listing: '' });
   const [validateListing, setValidateListing] = useState(false);
@@ -508,7 +413,6 @@ function App() {
       id: listing?.id ?? crypto.randomUUID(),
       createdAt: listing?.createdAt ?? Date.now(),
       featureText: data.features.join('\n'),
-      priceSearchUrl: similarPriceSearch(details),
       details,
       hasImage: true,
       hasStudio: !!studio,
@@ -530,17 +434,7 @@ function App() {
 
   function saveListing() {
     const { title, description, featureText } = listing;
-    const price = listing.price ?? referenceEstimate(listing);
-    const disclaimer = listing.price ? listing.price_disclaimer : referenceDisclaimer;
     const parts = [title.trim(), description.trim(), featureText.trim()];
-    if (price) {
-      parts.push(
-        `بازهٔ تقریبی: ${currency.format(price.min_toman)} تا ${currency.format(price.max_toman)} تومان`,
-        `مبنا: ${price.basis}`,
-        ...price.assumptions,
-        disclaimer,
-      );
-    }
     download(new Blob([parts.filter(Boolean).join('\n\n')], { type: 'text/plain;charset=utf-8' }), 'listing.txt');
   }
 
@@ -657,7 +551,7 @@ function App() {
         </section>
 
         <section className="panel details-panel" aria-label="جزئیات کالا">
-          <PanelTitle icon={FileText} title="جزئیات کالا" note="اطلاعات دقیق‌تر به متن و برآورد قیمت کمک می‌کنه." />
+          <PanelTitle icon={FileText} title="جزئیات کالا" note="اطلاعات دقیق‌تر به نوشتن متن آگهی کمک می‌کنه." />
           <form noValidate onSubmit={event => {
             event.preventDefault();
             setValidateListing(true);
@@ -704,54 +598,16 @@ function App() {
 
       <section ref={output} className="panel result-panel" aria-label="آگهی آماده">
         <PanelTitle icon={FileText} title="متن آگهی" note={listing ? 'قبل از دانلود بررسی و ویرایش کن.' : 'بعد از تولید، متن قابل ویرایش اینجا نمایش داده می‌شود.'} />
-        {listing && <div className="result-grid">
-          <div className="editor">
-            {listing.demo && <p className="mode">این آگهی خروجی نمونه است.</p>}
-            <label>عنوان<input value={listing.title} maxLength={270}
-              onChange={event => editListing('title', event.target.value)} /></label>
-            <label>توضیحات<textarea rows={6} value={listing.description} maxLength={3000}
-              onChange={event => editListing('description', event.target.value)} /></label>
-            <label>ویژگی‌ها<textarea rows={3} placeholder="هر ویژگی را در یک خط بنویس."
-              value={listing.featureText} maxLength={2000}
-              onChange={event => editListing('featureText', event.target.value)} /></label>
-            <Button icon={ArrowDownToLine} className="primary" onClick={saveListing}>دانلود TXT</Button>
-          </div>
-          <aside className="price">
-            <h3>بازهٔ تخمینی قیمت</h3>
-            {listing.price ? <>
-              <strong className="amount">{currency.format(listing.price.min_toman)} تا {currency.format(listing.price.max_toman)} تومان</strong>
-              <p>{listing.price.basis}</p>
-              <p>اطمینان {listing.price.confidence === 'medium' ? 'متوسط' : 'پایین'}</p>
-              {listing.price.assumptions.length > 0 && <ul>{listing.price.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul>}
-              <p className="mode">{listing.price_disclaimer}</p>
-            </> : !reference && !referenceEstimate(listing) && <p>{priceMessages[listing.price_status]}</p>}
-            {!listing.price && referencePercentages[listing.details?.condition] &&
-              <ReferencePricing key={listing.id} listing={listing}
-                onChange={value => editListing('reference_price_toman', value)} />}
-            {!listing.price && !referencePercentages[listing.details?.condition] &&
-              <p className="mode">برای محاسبه با قیمت مرجع، وضعیت کالا رو مشخص کن و آگهی رو دوباره بساز.</p>}
-            {listing.questions.length > 0 && <ul>{listing.questions.map(question => <li key={question}>{question}</li>)}</ul>}
-            {reference && <section aria-label="نمونه‌های تاریخی">
-                <h4>دموی قیمت با نمونه‌های تاریخی</h4>
-                <strong className="amount">میانه: {currency.format(reference.median)} تومان</strong>
-                <p>بازه: {currency.format(reference.min)} تا {currency.format(reference.max)} تومان</p>
-                <p>{reference.notice}</p>
-                <p>تاریخ بررسی منابع: {reference.checked_on}</p>
-                <ul>{reference.samples.map(sample => <li key={sample.url}>
-                  <a href={sample.url} target="_blank" rel="noopener noreferrer">
-                    {sample.label} — {currency.format(sample.price)} تومان ↗
-                  </a>
-                </li>)}</ul>
-              </section>}
-            {listing.priceSearchUrl && (
-              <a className="button outline price-search" href={listing.priceSearchUrl}
-                target="_blank" rel="noopener noreferrer"
-                aria-label="دیدن قیمت‌های مشابه در گوگل، در زبانهٔ جدید">
-                <ExternalLink size={17} aria-hidden="true" />
-                دیدن قیمت‌های مشابه
-              </a>
-            )}
-          </aside>
+        {listing && <div className="editor">
+          {listing.demo && <p className="mode">این آگهی خروجی نمونه است.</p>}
+          <label>عنوان<input value={listing.title} maxLength={270}
+            onChange={event => editListing('title', event.target.value)} /></label>
+          <label>توضیحات<textarea rows={6} value={listing.description} maxLength={3000}
+            onChange={event => editListing('description', event.target.value)} /></label>
+          <label>ویژگی‌ها<textarea rows={3} placeholder="هر ویژگی را در یک خط بنویس."
+            value={listing.featureText} maxLength={2000}
+            onChange={event => editListing('featureText', event.target.value)} /></label>
+          <Button icon={ArrowDownToLine} className="primary" onClick={saveListing}>دانلود TXT</Button>
         </div>}
       </section>
     </main>

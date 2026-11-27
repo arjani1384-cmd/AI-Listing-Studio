@@ -10,10 +10,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .images import MAX_BYTES, ImageInputError, decode
-from .listings import Price, Seller
+from .listings import Seller
 
 router = APIRouter(prefix="/api/history")
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,29 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 class HistoryEdit(BaseModel):
     field: Literal["title", "description", "featureText"]
     value: Annotated[str, Field(max_length=3000)]
-
-
-ReferencePrice = Annotated[int, Field(strict=True, ge=1, le=1_000_000_000_000)]
-
-
-class ReferencePriceEdit(BaseModel):
-    field: Literal["reference_price_toman"]
-    value: ReferencePrice | None
-
-
-class HistoricalSample(BaseModel):
-    label: str
-    price: int
-    url: HttpUrl
-
-
-class HistoricalReference(BaseModel):
-    median: int
-    min: int
-    max: int
-    checked_on: str
-    notice: str
-    samples: list[HistoricalSample]
 
 
 class SavedSeller(Seller):
@@ -57,17 +34,10 @@ class HistoryItem(BaseModel):
     title: Annotated[str, Field(max_length=270)]
     description: Annotated[str, Field(max_length=3000)]
     featureText: Annotated[str, Field(max_length=2000)]
-    questions: list[str]
     details: SavedSeller | None = None
     hasImage: bool = False
     hasStudio: bool = False
     demo: bool = False
-    reference_price_toman: ReferencePrice | None = None
-    price: Price | None = None
-    price_status: str = "unavailable"
-    price_disclaimer: str = ""
-    priceSearchUrl: HttpUrl | None = None
-    historical_price_reference: HistoricalReference | None = None
 
 
 @contextmanager
@@ -219,9 +189,9 @@ def get_photo(item_id: UUID, kind: Literal["original", "studio"]):
 
 
 @router.patch("/{item_id}", status_code=204)
-def edit_history(item_id: UUID, edit: HistoryEdit | ReferencePriceEdit):
+def edit_history(item_id: UUID, edit: HistoryEdit):
     limits = {"title": 270, "description": 3000, "featureText": 2000}
-    if isinstance(edit, HistoryEdit) and len(edit.value) > limits[edit.field]:
+    if len(edit.value) > limits[edit.field]:
         raise HTTPException(422, "History field is too long")
     with history_db() as db:
         db.execute("BEGIN IMMEDIATE")
