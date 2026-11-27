@@ -650,7 +650,7 @@ function App() {
             <Button icon={ArrowDownToLine} className="primary" onClick={saveListing}>دانلود TXT</Button>
           </div>
           <aside className="price">
-            <h3>برآورد قیمت</h3>
+            <h3>بازهٔ تخمینی قیمت</h3>
             {listing.price ? <>
               <strong className="amount">{currency.format(listing.price.min_toman)} تا {currency.format(listing.price.max_toman)} تومان</strong>
               <p>{listing.price.basis}</p>

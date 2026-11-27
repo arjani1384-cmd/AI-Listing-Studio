@@ -167,26 +167,46 @@ def groq_listing(jpeg: bytes, seller: Seller, key: str, model: str) -> dict:
 
 
 def ollama_listing(jpeg: bytes, seller: Seller, model: str) -> dict:
+    seller_data = seller.model_dump(include={"category", "brand", "model", "condition", "notes"})
+    seller_data["condition"] = CONDITIONS[seller.condition]
     request = {
         "model": model,
         "messages": [
             {
                 "role": "system",
-                "content": INSTRUCTIONS + "\nقیمت را همیشه null برگردان.",
+                "content": INSTRUCTIONS
+                + (
+                    "\nتخمین را فقط برای بازار ایران و به تومان بده. "
+                    "از مبلغ داخل یادداشت به عنوان مرجع استفاده نکن. "
+                    "اگر قیمت معقول برای همین کالا و وضعیت را نمی‌دانی، null بده."
+                ),
             },
             {
                 "role": "user",
-                "content": json.dumps({"category": seller.category}, ensure_ascii=False),
+                "content": json.dumps(seller_data, ensure_ascii=False),
                 "images": [base64.b64encode(jpeg).decode("ascii")],
             },
         ],
         "stream": False,
         "format": "json",
-        "options": {"temperature": 0, "num_predict": 400},
+        "options": {"temperature": 0, "num_predict": 650},
     }
     with httpx.Client(timeout=httpx.Timeout(240, connect=4), trust_env=False) as client:
         response = client.post("http://127.0.0.1:11434/api/chat", json=request)
         response.raise_for_status()
     payload = json.loads(response.json()["message"]["content"])
-    payload["price"] = None
-    return {**normalize(payload, seller), "photo_mismatch": payload.get("photo_mismatch") is True}
+    mismatch = payload.get("photo_mismatch") is True
+    estimate = payload.get("price")
+    if mismatch:
+        payload["price"] = None
+    elif isinstance(estimate, dict):
+        payload["price"] = {
+            "min_toman": estimate.get("min_toman"),
+            "max_toman": estimate.get("max_toman"),
+            "confidence": "low",
+            "basis": "تخمین مدل محلی بر اساس مشخصات واردشده و وضعیت کالا",
+        }
+    result = normalize(payload, seller)
+    if result["price"] and not 0 < result["price"]["min_toman"] < result["price"]["max_toman"]:
+        result.update(price=None, price_status="invalid")
+    return {**result, "photo_mismatch": mismatch}

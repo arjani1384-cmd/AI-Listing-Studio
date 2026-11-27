@@ -286,3 +286,34 @@ def test_local_provider_analyzes_photo_without_market_price(monkeypatch):
     assert "رنگ آبی" in result["features"]
     assert result["photo_mismatch"] is True
     assert result["price"] is None
+
+
+@pytest.mark.parametrize(
+    ("estimate", "mismatch", "expected_status"),
+    [
+        ({"min_toman": 800_000, "max_toman": 1_100_000}, False, "available"),
+        ({"min_toman": 1_100_000, "max_toman": 800_000}, False, "invalid"),
+        ({"min_toman": 800_000, "max_toman": 1_100_000}, True, "unavailable"),
+    ],
+)
+def test_local_price_range(monkeypatch, estimate, mismatch, expected_status):
+    monkeypatch.setenv("AI_PROVIDER", "ollama")
+
+    def mock_chat(self, url, *, json):
+        assert "model" in json["messages"][1]["content"]
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"message": {"content": dumps_estimate}},
+        )
+
+    dumps_estimate = json.dumps({"price": estimate, "photo_mismatch": mismatch})
+    monkeypatch.setattr(httpx.Client, "post", mock_chat)
+    result = upload().json()
+    assert result["price_status"] == expected_status
+    if expected_status == "available":
+        assert result["price"]["confidence"] == "low"
+        assert result["price"]["min_toman"] == estimate["min_toman"]
+        assert result["price"]["max_toman"] == estimate["max_toman"]
+    else:
+        assert result["price"] is None
