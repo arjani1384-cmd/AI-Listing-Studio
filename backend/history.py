@@ -3,6 +3,7 @@
 import os
 import sqlite3
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Literal
@@ -40,9 +41,15 @@ class HistoryItem(BaseModel):
     demo: bool = False
 
 
+history_partition = ContextVar("history_partition", default=0)
+
+
 @contextmanager
-def history_db():
+def history_db(*, registry=False):
     path = Path(os.getenv("LISTING_HISTORY_DB") or ROOT / "data" / "history.sqlite3")
+    partition = history_partition.get()
+    if partition and not registry:
+        path = path.with_name(f"{path.name}.account-{partition}.sqlite3")
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("""

@@ -3,6 +3,7 @@
 import hashlib
 import os
 import secrets
+import sqlite3
 from collections import deque
 from threading import Lock
 from time import monotonic
@@ -11,12 +12,12 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from .history import history_db
+from .history import history_db, history_partition
 
 router = APIRouter(prefix="/api/auth")
 COOKIE_NAME = "listing_studio_session"
 SESSION_SECONDS = 8 * 60 * 60
-sessions: dict[str, float] = {}
+sessions: dict[str, tuple[float, int]] = {}
 sessions_lock = Lock()
 
 
@@ -25,34 +26,38 @@ attempts: deque[float] = deque()
 
 class Login(BaseModel):
     username: Annotated[str, Field(pattern=r"^[a-zA-Z0-9_.-]{3,32}$")]
+    password: Annotated[str, Field(min_length=1, max_length=256)]
+
+
+class Registration(Login):
     password: Annotated[str, Field(min_length=8, max_length=256)]
 
 
-class Setup(Login):
-    previous_password: Annotated[str, Field(max_length=256)] = ""
-
-
-def owner_db(db):
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS studio_owner (
-            id INTEGER PRIMARY KEY CHECK (id = 1),
-            username TEXT NOT NULL,
-            salt BLOB NOT NULL,
-            password_hash BLOB NOT NULL
+def prepare_accounts(db):
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("""CREATE TABLE IF NOT EXISTS accounts (
+        id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE,
+        salt BLOB NOT NULL, password_hash BLOB NOT NULL)""")
+    if db.execute("SELECT 1 FROM accounts LIMIT 1").fetchone():
+        return
+    old_table = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_owner'"
+    ).fetchone()
+    if old_table:
+        db.execute("""INSERT INTO accounts SELECT id, username, salt, password_hash
+                      FROM studio_owner""")
+        if db.execute("SELECT 1 FROM accounts LIMIT 1").fetchone():
+            return
+    legacy = os.getenv("STUDIO_PASSWORD")
+    if legacy:
+        salt = secrets.token_bytes(16)
+        db.execute(
+            "INSERT INTO accounts VALUES (1, 'studio', ?, ?)", (salt, hash_password(legacy, salt))
         )
-    """)
-
-
-def owner():
-    with history_db() as db:
-        owner_db(db)
-        return db.execute("SELECT username, salt, password_hash FROM studio_owner").fetchone()
 
 
 def hash_password(password: str, salt: bytes) -> bytes:
-    return hashlib.scrypt(
-        password.encode(), salt=salt, n=2**17, r=8, p=1, maxmem=256 * 1024 * 1024
-    )
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**17, r=8, p=1, maxmem=256 * 1024 * 1024)
 
 
 def limit_attempts():
@@ -65,13 +70,13 @@ def limit_attempts():
         attempts.append(now)
 
 
-
-def require_session(request: Request):
+async def require_session(request: Request):
     token = request.cookies.get(COOKIE_NAME, "")
     with sessions_lock:
-        valid = sessions.get(token, 0) > monotonic()
-    if not valid:
+        expires, account_id = sessions.get(token, (0, 0))
+    if expires <= monotonic():
         raise HTTPException(401, "ابتدا وارد برنامه شوید.")
+    history_partition.set(0 if account_id == 1 else account_id)
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         require_same_origin(request)
 
@@ -86,59 +91,55 @@ def require_same_origin(request: Request):
 def session_status(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     with sessions_lock:
-        authenticated = sessions.get(request.cookies.get(COOKIE_NAME, ""), 0) > monotonic()
-    account = owner()
-    return {
-        "authenticated": authenticated,
-        "setupRequired": account is None,
-        "legacyPasswordRequired": account is None and bool(os.getenv("STUDIO_PASSWORD")),
-    }
+        expires, account_id = sessions.get(request.cookies.get(COOKIE_NAME, ""), (0, 0))
+    authenticated = expires > monotonic()
+    return {"authenticated": authenticated, "accountId": account_id if authenticated else None}
 
 
-@router.post("/setup", status_code=204)
-def setup(body: Setup, request: Request):
+@router.post("/register", status_code=204)
+def register(body: Registration, request: Request):
     require_same_origin(request)
-    if owner() is not None:
-        raise HTTPException(409, "حساب استودیو قبلاً ساخته شده است.")
     limit_attempts()
-    legacy = os.getenv("STUDIO_PASSWORD")
-    if legacy and not secrets.compare_digest(body.previous_password.encode(), legacy.encode()):
-        raise HTTPException(401, "گذرواژهٔ نسخهٔ قبلی درست نیست.")
     salt = secrets.token_bytes(16)
     digest = hash_password(body.password, salt)
-    with history_db() as db:
-        owner_db(db)
-        result = db.execute(
-            "INSERT OR IGNORE INTO studio_owner VALUES (1, ?, ?, ?)",
-            (body.username.lower(), salt, digest),
-        )
-        if result.rowcount != 1:
-            raise HTTPException(409, "حساب استودیو قبلاً ساخته شده است.")
-    return start_session(request)
+    with history_db(registry=True) as db:
+        prepare_accounts(db)
+        try:
+            cursor = db.execute(
+                "INSERT INTO accounts (username, salt, password_hash) VALUES (?, ?, ?)",
+                (body.username.lower(), salt, digest),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "این نام کاربری قبلاً ثبت شده است.") from None
+        account_id = cursor.lastrowid
+    return start_session(request, account_id)
 
 
 @router.post("/login", status_code=204)
 def login(body: Login, request: Request):
     require_same_origin(request)
-    account = owner()
-    if account is None:
-        raise HTTPException(409, "ابتدا حساب استودیو را بساز.")
     limit_attempts()
-    username, salt, digest = account
-    password_matches = secrets.compare_digest(hash_password(body.password, salt), digest)
-    if body.username.lower() != username or not password_matches:
+    with history_db(registry=True) as db:
+        prepare_accounts(db)
+        account = db.execute(
+            "SELECT id, salt, password_hash FROM accounts WHERE username = ?",
+            (body.username.lower(),),
+        ).fetchone()
+    if not account or not secrets.compare_digest(
+        hash_password(body.password, account[1]), account[2]
+    ):
         raise HTTPException(401, "نام کاربری یا گذرواژه درست نیست.")
-    return start_session(request)
+    return start_session(request, account[0])
 
 
-def start_session(request: Request):
+def start_session(request: Request, account_id: int):
     token = secrets.token_urlsafe(32)
     with sessions_lock:
         now = monotonic()
-        for expired in [key for key, expires in sessions.items() if expires <= now]:
+        for expired in [key for key, (expires, _) in sessions.items() if expires <= now]:
             del sessions[expired]
         sessions.pop(request.cookies.get(COOKIE_NAME, ""), None)
-        sessions[token] = now + SESSION_SECONDS
+        sessions[token] = (now + SESSION_SECONDS, account_id)
     response = Response(status_code=204)
     response.set_cookie(
         COOKIE_NAME,

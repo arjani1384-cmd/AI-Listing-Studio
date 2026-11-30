@@ -111,7 +111,7 @@ function Button({ icon: Icon, children, waiting, className = '', ...props }) {
   </button>;
 }
 
-function App({ onLogout }) {
+function App({ onLogout, accountId }) {
   const [details, setDetails] = useState(initialDetails);
   const [photoReplaced, setPhotoReplaced] = useState(false);
   const [image, setImage] = useState(null);
@@ -169,7 +169,7 @@ function App({ onLogout }) {
 
   useEffect(() => {
     let mounted = true;
-    readDraft().then(draft => {
+    readDraft(accountId).then(draft => {
       if (!mounted || !draft) return;
       setDetails({ ...initialDetails, ...draft.details });
       setImage(draft.image);
@@ -189,7 +189,7 @@ function App({ onLogout }) {
     if (!draftReady || restoringPhotos) return;
     const hasDraft = image || activeId || Object.keys(initialDetails)
       .some(key => details[key] !== initialDetails[key]);
-    saveDraft(hasDraft ? { details, image, studio, activeId, photoReplaced } : null)
+    saveDraft(accountId, hasDraft ? { details, image, studio, activeId, photoReplaced } : null)
       .then(() => setDraftError(false), () => setDraftError(true));
   }, [draftReady, restoringPhotos, details, image, studio, activeId, photoReplaced]);
 
@@ -225,7 +225,7 @@ function App({ onLogout }) {
   async function loadSavedHistory() {
     setHistoryLoading(true);
     try {
-      const legacy = readHistory();
+      const legacy = accountId === 1 ? readHistory() : [];
       if (legacy.length) {
         await historyApi('POST', '', legacy);
         try {
@@ -616,4 +616,4 @@ function App({ onLogout }) {
   </>;
 }
 
-createRoot(document.getElementById('root')).render(<Auth>{onLogout => <App onLogout={onLogout} />}</Auth>);
+createRoot(document.getElementById('root')).render(<Auth>{(onLogout, accountId) => <App key={accountId} accountId={accountId} onLogout={onLogout} />}</Auth>);

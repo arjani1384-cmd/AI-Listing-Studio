@@ -16,22 +16,22 @@ function openDraftDatabase() {
   return database;
 }
 
-export async function readDraft() {
+export async function readDraft(accountId) {
   const db = await openDraftDatabase();
   return new Promise((resolve, reject) => {
-    const request = db.transaction('draft').objectStore('draft').get('current');
+    const request = db.transaction('draft').objectStore('draft').get(accountId === 1 ? 'current' : accountId);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-export async function saveDraft(draft) {
+export async function saveDraft(accountId, draft) {
   const db = await openDraftDatabase();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('draft', 'readwrite');
     const store = transaction.objectStore('draft');
-    if (draft) store.put(draft, 'current');
-    else store.delete('current');
+    if (draft) store.put(draft, accountId === 1 ? 'current' : accountId);
+    else store.delete(accountId === 1 ? 'current' : accountId);
     transaction.oncomplete = resolve;
     transaction.onabort = () => reject(transaction.error);
   });

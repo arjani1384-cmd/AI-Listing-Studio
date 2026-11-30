@@ -4,10 +4,18 @@ import { Camera, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 export default function Auth({ children }) {
   const [session, setSession] = useState(null);
   const [username, setUsername] = useState('');
-  const [previousPassword, setPreviousPassword] = useState('');
-  const [confirmation, setConfirmation] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const setup = session?.setupRequired;
+  const [setup, setSetup] = useState(window.location.hash === '#/register');
+  useEffect(() => {
+    const navigate = () => {
+      setSetup(window.location.hash === '#/register');
+      setPassword('');
+      setShowPassword(false);
+      setError('');
+    };
+    window.addEventListener('hashchange', navigate);
+    return () => window.removeEventListener('hashchange', navigate);
+  }, []);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -23,26 +31,22 @@ export default function Auth({ children }) {
     }
   }
 
-  useEffect(() => { void checkSession(); }, []);
+  useEffect(() => {
+    void checkSession();
+    window.addEventListener('focus', checkSession);
+    return () => window.removeEventListener('focus', checkSession);
+  }, []);
 
   async function submit(event) {
     event.preventDefault();
-    if (setup && password !== confirmation) {
-      setError('تکرار گذرواژه با گذرواژه یکسان نیست.');
-      return;
-    }
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(setup ? '/api/auth/setup' : '/api/auth/login', {
+      const response = await fetch(setup ? '/api/auth/register' : '/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, previous_password: previousPassword }),
+        body: JSON.stringify({ username, password }),
       });
-      if (response.status === 409) {
-        await checkSession();
-        return;
-      }
       if (!response.ok) {
         const result = await response.json();
         if (typeof result.detail === 'string') {
@@ -52,10 +56,9 @@ export default function Auth({ children }) {
         throw new Error();
       }
       setPassword('');
-      setConfirmation('');
-      setPreviousPassword('');
       setShowPassword(false);
-      setSession({ authenticated: true, setupRequired: false });
+      window.location.hash = '/login';
+      await checkSession();
     } catch {
       setError('اتصال به برنامه برقرار نشد. دوباره تلاش کن.');
     } finally {
@@ -68,7 +71,7 @@ export default function Auth({ children }) {
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' });
       if (!response.ok) throw new Error();
-      setSession({ authenticated: false, setupRequired: false });
+      setSession({ authenticated: false });
     } catch {
       setError('خروج انجام نشد. دوباره تلاش کن.');
     }
@@ -76,7 +79,7 @@ export default function Auth({ children }) {
 
   if (session?.authenticated) return <>
     {error && <p className="auth-notice error" role="alert">{error}</p>}
-    {children(logout)}
+    {children(logout, session.accountId)}
   </>;
 
   return <main className="auth-page">
@@ -85,8 +88,8 @@ export default function Auth({ children }) {
         <span className="brand-icon" aria-hidden="true"><Camera size={23} /></span>
         <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
       </div>
-      <h1 id="auth-title">{setup ? 'ساخت حساب استودیو' : 'ورود به استودیو'}</h1>
-      {setup && <p>حساب اصلی استودیو را برای دسترسی به آگهی‌ها بساز.</p>}
+      <h1 id="auth-title">{setup ? 'ثبت‌نام در استودیو' : 'ورود به استودیو'}</h1>
+
       {session ? <form onSubmit={submit}>
         <div>
           <label htmlFor="studio-username">نام کاربری</label>
@@ -95,18 +98,12 @@ export default function Auth({ children }) {
             onChange={event => setUsername(event.target.value)} />
           {setup && <small>۳ تا ۳۲ کاراکتر انگلیسی شامل حروف، عدد، نقطه، خط تیره و زیرخط.</small>}
         </div>
-        {session.legacyPasswordRequired && <div>
-          <label htmlFor="studio-previous-password">گذرواژهٔ نسخهٔ قبلی</label>
-          <input id="studio-previous-password" type="password" autoComplete="current-password"
-            dir="ltr" required maxLength={256} value={previousPassword}
-            onChange={event => setPreviousPassword(event.target.value)} />
-        </div>}
         <div>
-          <label htmlFor="studio-password">{setup ? 'گذرواژهٔ جدید' : 'گذرواژه'}</label>
+          <label htmlFor="studio-password">گذرواژه</label>
           <div className="auth-password">
             <input id="studio-password" type={showPassword ? 'text' : 'password'}
               autoComplete={setup ? 'new-password' : 'current-password'} dir="ltr"
-              minLength={8} maxLength={256} required value={password}
+              minLength={setup ? 8 : 1} maxLength={256} required value={password}
               onChange={event => setPassword(event.target.value)} />
             <button type="button" className="button outline"
               aria-label={showPassword ? 'پنهان کردن گذرواژه' : 'نمایش گذرواژه'}
@@ -116,18 +113,15 @@ export default function Auth({ children }) {
           </div>
           {setup && <small>حداقل ۸ کاراکتر.</small>}
         </div>
-        {setup && <div>
-          <label htmlFor="studio-confirmation">تکرار گذرواژه</label>
-          <input id="studio-confirmation" type={showPassword ? 'text' : 'password'}
-            autoComplete="new-password" dir="ltr" minLength={8} maxLength={256} required
-            value={confirmation} onChange={event => setConfirmation(event.target.value)} />
-        </div>}
         <button className="button primary full" disabled={busy}>
           <LockKeyhole size={17} aria-hidden="true" />
           {busy ? 'در حال بررسی…' : setup ? 'ساخت حساب و ورود' : 'ورود'}
         </button>
       </form> : !error && <p role="status">در حال بررسی نشست…</p>}
       {error && <p className="error" role="alert">{error}</p>}
+      {session && <p>{setup ? 'قبلاً حساب ساختی؟ ' : 'حساب نداری؟ '}
+        <a href={setup ? '#/login' : '#/register'}>{setup ? 'ورود' : 'ثبت‌نام'}</a>
+      </p>}
       {!session && error && <button type="button" className="button outline full" onClick={checkSession}>تلاش دوباره</button>}
     </section>
   </main>;
