@@ -271,7 +271,8 @@ def test_login_protects_history_and_logout_revokes_session():
         assert visitor.get("/api/auth/session").json()["authenticated"] is True
         assert visitor.get("/api/status").status_code == 200
         assert visitor.post("/api/auth/logout").status_code == 204
-        assert visitor.get("/api/history").status_code == 401
+        assert visitor.get("/api/auth/session").json()["accountId"] < 0
+        assert visitor.get("/api/history").json() == []
 
 
 def test_other_account_has_separate_history():
@@ -292,3 +293,37 @@ def test_other_account_has_separate_history():
         assert CLIENT.post("/api/history", json=[item]).status_code == 204
         assert CLIENT.get("/api/history").json()[0]["id"] == item["id"]
         assert visitor.get("/api/history").json() == []
+
+
+def test_guest_allowance_survives_registration_until_subscription(monkeypatch):
+    from backend import plans
+    from backend.history import history_db
+
+    monkeypatch.setenv("AI_PROVIDER", "demo")
+    with TestClient(main.app) as guest:
+        assert guest.get("/api/auth/session").json()["remaining"] == 3
+
+        def generate(photo):
+            return guest.post(
+                "/api/listings",
+                files={"image": ("product.jpg", photo)},
+                data={"details": json.dumps(DETAILS)},
+            )
+
+        assert generate(b"invalid").status_code == 422
+        for _ in range(3):
+            assert generate(SAMPLE.read_bytes()).status_code == 200
+        assert generate(SAMPLE.read_bytes()).status_code == 403
+        assert (
+            guest.post("/api/auth/register", json={**CREDENTIALS, "username": "buyer"}).status_code
+            == 204
+        )
+        state = guest.get("/api/auth/session").json()
+        assert state["remaining"] == 0
+        assert generate(SAMPLE.read_bytes()).status_code == 403
+        with history_db(registry=True) as db:
+            db.execute(
+                "INSERT INTO subscriptions VALUES (?,?)",
+                (state["accountId"], plans.time.time() + 86400),
+            )
+        assert generate(SAMPLE.read_bytes()).status_code == 200

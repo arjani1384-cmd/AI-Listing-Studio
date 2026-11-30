@@ -16,6 +16,12 @@ export default function Auth({ children }) {
     window.addEventListener('hashchange', navigate);
     return () => window.removeEventListener('hashchange', navigate);
   }, []);
+  const [route, setRoute] = useState(window.location.hash);
+  useEffect(() => {
+    const change = () => setRoute(window.location.hash);
+    window.addEventListener("hashchange", change);
+    return () => window.removeEventListener("hashchange", change);
+  }, []);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -57,7 +63,7 @@ export default function Auth({ children }) {
       }
       setPassword('');
       setShowPassword(false);
-      window.location.hash = '/login';
+      window.location.hash = '';
       await checkSession();
     } catch {
       setError('اتصال به برنامه برقرار نشد. دوباره تلاش کن.');
@@ -71,19 +77,21 @@ export default function Auth({ children }) {
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' });
       if (!response.ok) throw new Error();
-      setSession({ authenticated: false });
+      window.location.hash = '';
+      await checkSession();
     } catch {
       setError('خروج انجام نشد. دوباره تلاش کن.');
     }
   }
 
-  if (session?.authenticated) return <>
+  if (session && (session.authenticated || !['#/login', '#/register'].includes(route))) return <>
     {error && <p className="auth-notice error" role="alert">{error}</p>}
-    {children(logout, session.accountId)}
+    {children(logout, session, checkSession)}
   </>;
 
   return <main className="auth-page">
     <section className="panel auth-panel" aria-labelledby="auth-title">
+      <a href="#">بازگشت به استودیو</a>
       <div className="brand">
         <span className="brand-icon" aria-hidden="true"><Camera size={23} /></span>
         <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>

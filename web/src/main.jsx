@@ -111,7 +111,7 @@ function Button({ icon: Icon, children, waiting, className = '', ...props }) {
   </button>;
 }
 
-function App({ onLogout, accountId }) {
+function App({ onLogout, accountId, plan, refresh }) {
   const [details, setDetails] = useState(initialDetails);
   const [photoReplaced, setPhotoReplaced] = useState(false);
   const [image, setImage] = useState(null);
@@ -390,6 +390,7 @@ function App({ onLogout, accountId }) {
           });
         }
       } else {
+        void refresh();
         const { photo_mismatch: mismatch, ...result } = data;
         if (mismatch === true) setPhotoWarning({ image, details, result });
         else storeListing(result);
@@ -466,7 +467,8 @@ function App({ onLogout, accountId }) {
           <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
         </div>
         <div className="top-actions">
-          <Button className="plain" onClick={onLogout}>خروج</Button>
+          {plan.authenticated ? <Button className="plain" onClick={onLogout}>خروج</Button>
+            : <a className="button outline" href="#/login">ورود / ثبت‌نام</a>}
           <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
           <Button icon={Plus} className="outline" disabled={!draftReady} onClick={reset}>آگهی جدید</Button>
@@ -474,6 +476,12 @@ function App({ onLogout, accountId }) {
       </div>
     </header>
     <main>
+      <div className="panel" role="status">
+        {plan.paid ? 'اشتراک فعال' : `سهمیهٔ رایگان در ۳۰ روز اخیر: ${plan.remaining.toLocaleString('fa-IR')} از ۳ آگهی باقی مانده`}
+        {!plan.paid && plan.remaining === 0 && <p>{!plan.authenticated ?
+          <a href="#/register">برای تهیهٔ اشتراک حساب بساز</a> : plan.purchaseUrl ?
+          <a href={plan.purchaseUrl}>تهیهٔ اشتراک</a> : 'برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.'}</p>}
+      </div>
       {draftError && <p className="error" role="alert">ذخیره یا بازیابی پیش‌نویس در این مرورگر انجام نشد.</p>}
       {historyError && <div className="error" role="alert">
         دسترسی به تاریخچه یا ذخیرهٔ تغییرات ناموفق بود.
@@ -590,7 +598,7 @@ function App({ onLogout, accountId }) {
                 </div>
               </div>
             </div>}
-            <button type="submit" className="button primary full" disabled={!!busy || historyLoading || !status.ready || !!pendingListing}>
+            <button type="submit" className="button primary full" disabled={(!plan.paid && !plan.remaining) || !!busy || historyLoading || !status.ready || !!pendingListing}>
               {busy === 'listing' ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={18} />}
               {busy === 'listing' ? 'در حال ساخت آگهی' : listing ? 'تولید دوباره و جایگزینی متن' : 'تولید آگهی'}
             </button>
@@ -616,4 +624,4 @@ function App({ onLogout, accountId }) {
   </>;
 }
 
-createRoot(document.getElementById('root')).render(<Auth>{(onLogout, accountId) => <App key={accountId} accountId={accountId} onLogout={onLogout} />}</Auth>);
+createRoot(document.getElementById('root')).render(<Auth>{(onLogout, plan, refresh) => <App key={plan.accountId} accountId={plan.accountId} plan={plan} refresh={refresh} onLogout={onLogout} />}</Auth>);

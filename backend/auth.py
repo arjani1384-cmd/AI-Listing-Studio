@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from . import plans
 from .history import history_db, history_partition
 
 router = APIRouter(prefix="/api/auth")
@@ -74,7 +75,12 @@ async def require_session(request: Request):
     token = request.cookies.get(COOKIE_NAME, "")
     with sessions_lock:
         expires, account_id = sessions.get(token, (0, 0))
-    if expires <= monotonic():
+    guest = plans.guest_id(request)
+    request.state.guest = guest
+    request.state.account = account_id if expires > monotonic() else None
+    if expires <= monotonic() and guest:
+        account_id = -guest
+    elif expires <= monotonic():
         raise HTTPException(401, "ابتدا وارد برنامه شوید.")
     history_partition.set(0 if account_id == 1 else account_id)
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
@@ -93,7 +99,12 @@ def session_status(request: Request, response: Response):
     with sessions_lock:
         expires, account_id = sessions.get(request.cookies.get(COOKIE_NAME, ""), (0, 0))
     authenticated = expires > monotonic()
-    return {"authenticated": authenticated, "accountId": account_id if authenticated else None}
+    guest = plans.guest_id(request, response)
+    return {
+        "authenticated": authenticated,
+        "accountId": account_id if authenticated else -guest,
+        **plans.allowance(guest, account_id if authenticated else None),
+    }
 
 
 @router.post("/register", status_code=204)
@@ -133,6 +144,13 @@ def login(body: Login, request: Request):
 
 
 def start_session(request: Request, account_id: int):
+    guest = plans.guest_id(request)
+    if guest:
+        with history_db(registry=True) as db:
+            db.execute(
+                "UPDATE generations SET account=? WHERE guest=? AND account IS NULL",
+                (account_id, guest),
+            )
     token = secrets.token_urlsafe(32)
     with sessions_lock:
         now = monotonic()

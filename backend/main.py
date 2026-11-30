@@ -6,12 +6,13 @@ from typing import Annotated
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from . import plans
 from .auth import require_session
 from .auth import router as auth_router
 from .history import router as history_router
@@ -83,7 +84,9 @@ async def studio(image: Annotated[UploadFile, File()]):
 
 
 @app.post("/api/listings", dependencies=protected)
-async def listing(image: Annotated[UploadFile, File()], details: Annotated[str, Form()]):
+async def listing(
+    request: Request, image: Annotated[UploadFile, File()], details: Annotated[str, Form()]
+):
     data = await image_bytes(image)
     try:
         seller = Seller.model_validate_json(details)
@@ -145,7 +148,17 @@ async def listing(image: Annotated[UploadFile, File()], details: Annotated[str, 
                 502, "پاسخ Groq برای ساخت آگهی معتبر نبود. دوباره تلاش کن."
             ) from None
 
-    return await run_in_threadpool(generate)
+    def metered_generation():
+        reservation = plans.allowance(request.state.guest, request.state.account, reserve=True)
+        success = False
+        try:
+            result = generate()
+            success = True
+            return result
+        finally:
+            plans.finish(reservation, success)
+
+    return await run_in_threadpool(metered_generation)
 
 
 DIST = ROOT / "web" / "dist"
