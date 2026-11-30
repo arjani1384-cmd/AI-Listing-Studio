@@ -65,7 +65,10 @@ async def validate_image(image: Annotated[UploadFile, File()]):
 
 
 @app.post("/api/studio", dependencies=protected)
-async def studio(image: Annotated[UploadFile, File()]):
+async def studio(request: Request, image: Annotated[UploadFile, File()]):
+    plan = plans.allowance(request.state.guest, request.state.account)
+    if not plan["paid"] and plan["remaining"] == 0:
+        raise HTTPException(403, "سهمیهٔ رایگان تمام شده. برای ساخت تصویر استودیویی اشتراک تهیه کن.")
     data = await image_bytes(image)
 
     def generate():

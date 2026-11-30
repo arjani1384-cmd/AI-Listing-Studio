@@ -364,8 +364,10 @@ function App({ onLogout, accountId, plan, refresh }) {
     }
   }
 
+  const quotaExhausted = !plan.paid && plan.remaining === 0;
+
   async function generate(kind) {
-    if (!image || busy) return;
+    if (!image || busy || quotaExhausted) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(kind);
@@ -528,7 +530,7 @@ function App({ onLogout, accountId, plan, refresh }) {
               {studioUrl && <figure><img src={studioUrl} alt="تصویر استودیویی محصول" /><figcaption>تصویر استودیویی</figcaption></figure>}
             </div>
             <div className="photo-actions">
-              <Button icon={Sparkles} className="soft" disabled={!!busy} waiting={busy === 'studio'}
+              <Button icon={Sparkles} className="soft" disabled={quotaExhausted || !!busy} waiting={busy === 'studio'}
                 onClick={() => generate('studio')}>{studio ? 'ساخت دوباره' : 'ساخت تصویر استودیویی'}</Button>
               {studio && <Button icon={ArrowDownToLine} className="outline"
                 onClick={() => download(studio, 'studio.png')}>دانلود PNG</Button>}
@@ -598,7 +600,7 @@ function App({ onLogout, accountId, plan, refresh }) {
                 </div>
               </div>
             </div>}
-            <button type="submit" className="button primary full" disabled={(!plan.paid && !plan.remaining) || !!busy || historyLoading || !status.ready || !!pendingListing}>
+            <button type="submit" className="button primary full" disabled={quotaExhausted || !!busy || historyLoading || !status.ready || !!pendingListing}>
               {busy === 'listing' ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={18} />}
               {busy === 'listing' ? 'در حال ساخت آگهی' : listing ? 'تولید دوباره و جایگزینی متن' : 'تولید آگهی'}
             </button>

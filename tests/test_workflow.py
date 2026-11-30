@@ -310,9 +310,15 @@ def test_guest_allowance_survives_registration_until_subscription(monkeypatch):
                 data={"details": json.dumps(DETAILS)},
             )
 
+        def studio():
+            return guest.post("/api/studio", files={"image": ("product.jpg", SAMPLE.read_bytes())})
+
+        monkeypatch.setattr(main, "studio_png", lambda _: b"png")
+        assert studio().status_code == 200
         assert generate(b"invalid").status_code == 422
         for _ in range(3):
             assert generate(SAMPLE.read_bytes()).status_code == 200
+        assert studio().status_code == 403
         assert generate(SAMPLE.read_bytes()).status_code == 403
         assert (
             guest.post("/api/auth/register", json={**CREDENTIALS, "username": "buyer"}).status_code
@@ -320,6 +326,7 @@ def test_guest_allowance_survives_registration_until_subscription(monkeypatch):
         )
         state = guest.get("/api/auth/session").json()
         assert state["remaining"] == 0
+        assert studio().status_code == 403
         assert generate(SAMPLE.read_bytes()).status_code == 403
         with history_db(registry=True) as db:
             db.execute(
@@ -327,3 +334,4 @@ def test_guest_allowance_survives_registration_until_subscription(monkeypatch):
                 (state["accountId"], plans.time.time() + 86400),
             )
         assert generate(SAMPLE.read_bytes()).status_code == 200
+        assert studio().status_code == 200
