@@ -280,3 +280,16 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .auth-password { display: flex; gap: 8px; }
 .auth-password input { min-width: 0; flex: 1; }
 .auth-password .button { padding-inline: 12px; }
+
+.quota-dialog {
+  width: min(420px, calc(100% - 32px));
+  padding: 24px;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 16px 60px #142c2133;
+}
+.quota-dialog::backdrop { background: #162a20a6; }
+.quota-dialog h2 { margin: 0; font-size: 1.3rem; }
+.quota-dialog p { line-height: 1.85; }
+.quota-actions { display: flex; flex-wrap: wrap; gap: 8px; }

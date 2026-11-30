@@ -366,6 +366,22 @@ function App({ onLogout, accountId, plan, refresh }) {
 
   const quotaExhausted = !plan.paid && plan.remaining === 0;
 
+  const quotaDialog = useRef(null);
+  useEffect(() => {
+    const dialog = quotaDialog.current;
+    const key = `quota-warning:${accountId}`;
+    if (!quotaExhausted) {
+      dialog.close();
+      try { sessionStorage.removeItem(key); } catch { /* storage is optional */ }
+      return;
+    }
+    try {
+      if (sessionStorage.getItem(key)) return;
+    } catch { /* show the warning even without browser storage */ }
+    dialog.showModal();
+    try { sessionStorage.setItem(key, '1'); } catch { /* storage is optional */ }
+  }, [accountId, quotaExhausted]);
+
   async function generate(kind) {
     if (!image || busy || quotaExhausted) return;
     const controller = new AbortController();
@@ -478,6 +494,16 @@ function App({ onLogout, accountId, plan, refresh }) {
       </div>
     </header>
     <main>
+      <dialog ref={quotaDialog} className="quota-dialog" aria-labelledby="quota-title" aria-describedby="quota-note">
+        <h2 id="quota-title">سهمیهٔ رایگان این ماه تموم شد</h2>
+        <p id="quota-note">هر ۳ فرصت تولید آگهی در ۳۰ روز اخیر رو استفاده کردی. برای ساخت آگهی یا عکس استودیویی جدید، اشتراک تهیه کن.</p>
+        {plan.authenticated && !plan.purchaseUrl && <p>برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.</p>}
+        <div className="quota-actions">
+          <button type="button" autoFocus className="button outline" onClick={() => quotaDialog.current.close()}>متوجه شدم</button>
+          {!plan.authenticated ? <a className="button primary" href="#/login">ورود یا ثبت‌نام</a>
+            : plan.purchaseUrl && <a className="button primary" href={plan.purchaseUrl}>تهیهٔ اشتراک</a>}
+        </div>
+      </dialog>
       <div className="panel" role="status">
         {plan.paid ? 'اشتراک فعال' : `سهمیهٔ رایگان در ۳۰ روز اخیر: ${plan.remaining.toLocaleString('fa-IR')} از ۳ آگهی باقی مانده`}
         {!plan.paid && plan.remaining === 0 && <p>{!plan.authenticated ?
