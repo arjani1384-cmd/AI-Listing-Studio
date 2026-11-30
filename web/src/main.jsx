@@ -5,6 +5,7 @@ import {
   LoaderCircle, Plus, Sparkles, Trash2,
 } from 'lucide-react';
 import { readDraft, saveDraft } from './draft';
+import Auth from './auth';
 import './style.css';
 
 const initialDetails = { category: '', brand: '', model: '', condition: '', city: '', notes: '' };
@@ -110,7 +111,7 @@ function Button({ icon: Icon, children, waiting, className = '', ...props }) {
   </button>;
 }
 
-function App() {
+function App({ onLogout }) {
   const [details, setDetails] = useState(initialDetails);
   const [photoReplaced, setPhotoReplaced] = useState(false);
   const [image, setImage] = useState(null);
@@ -465,6 +466,7 @@ function App() {
           <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
         </div>
         <div className="top-actions">
+          <Button className="plain" onClick={onLogout}>خروج</Button>
           <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
           <Button icon={Plus} className="outline" disabled={!draftReady} onClick={reset}>آگهی جدید</Button>
@@ -614,4 +616,4 @@ function App() {
   </>;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+createRoot(document.getElementById('root')).render(<Auth>{onLogout => <App onLogout={onLogout} />}</Auth>);

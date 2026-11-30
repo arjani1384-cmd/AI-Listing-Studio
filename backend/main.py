@@ -6,12 +6,14 @@ from typing import Annotated
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from .auth import require_session
+from .auth import router as auth_router
 from .history import router as history_router
 from .images import MAX_BYTES, ImageInputError, decode, studio_png, vision_jpeg
 from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing, ollama_listing
@@ -19,7 +21,9 @@ from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing, ollama_
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 app = FastAPI(title="AI Listing Studio")
-app.include_router(history_router)
+app.include_router(auth_router)
+protected = [Depends(require_session)]
+app.include_router(history_router, dependencies=protected)
 
 
 def provider_settings() -> tuple[str, str, str]:
@@ -40,7 +44,7 @@ async def image_bytes(image: UploadFile) -> bytes:
     return data
 
 
-@app.get("/api/status")
+@app.get("/api/status", dependencies=protected)
 def status():
     mode, key, _ = provider_settings()
     return {"mode": mode, "ready": mode in {"demo", "ollama"} or (mode == "groq" and bool(key))}
@@ -53,13 +57,13 @@ def decode_upload(data: bytes):
         raise HTTPException(422, str(exc)) from None
 
 
-@app.post("/api/images/validate", status_code=204)
+@app.post("/api/images/validate", status_code=204, dependencies=protected)
 async def validate_image(image: Annotated[UploadFile, File()]):
     await run_in_threadpool(decode_upload, await image_bytes(image))
     return Response(status_code=204)
 
 
-@app.post("/api/studio")
+@app.post("/api/studio", dependencies=protected)
 async def studio(image: Annotated[UploadFile, File()]):
     data = await image_bytes(image)
 
@@ -78,7 +82,7 @@ async def studio(image: Annotated[UploadFile, File()]):
     return Response(result, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
-@app.post("/api/listings")
+@app.post("/api/listings", dependencies=protected)
 async def listing(image: Annotated[UploadFile, File()], details: Annotated[str, Form()]):
     data = await image_bytes(image)
     try:

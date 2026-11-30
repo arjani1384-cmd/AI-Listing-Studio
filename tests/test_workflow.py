@@ -17,6 +17,17 @@ PRICE = {"min_toman": 1000, "max_toman": 2000, "confidence": "low", "basis": "و
 SAMPLE = Path(__file__).resolve().parents[1] / "web" / "public" / "sample-headphones.jpg"
 
 
+@pytest.fixture(autouse=True)
+def authenticated_studio(monkeypatch):
+    monkeypatch.setenv("STUDIO_PASSWORD", "workflow-test-password")
+    assert (
+        CLIENT.post("/api/auth/login", json={"password": "workflow-test-password"}).status_code
+        == 204
+    )
+    yield
+    CLIENT.post("/api/auth/logout")
+
+
 def upload(data=None, path="/api/listings", details=DETAILS):
     return CLIENT.post(
         path,
@@ -186,7 +197,7 @@ def test_history_form_and_photos_round_trip(monkeypatch, tmp_path):
     )
     assert CLIENT.post(f"{url}/with-photos", **request).status_code == 204
 
-    with TestClient(main.app) as fresh:
+    with TestClient(main.app, cookies=dict(CLIENT.cookies)) as fresh:
         (saved,) = fresh.get(url).json()
         assert "reference_price_toman" not in saved
         assert "questions" not in saved
@@ -239,3 +250,17 @@ def test_local_provider_analyzes_photo_without_market_price(monkeypatch):
     result = upload().json()
     assert "رنگ آبی" in result["features"]
     assert result["photo_mismatch"] is True
+
+
+def test_login_protects_history_and_logout_revokes_session():
+    with TestClient(main.app) as visitor:
+        assert visitor.get("/api/history").status_code == 401
+        assert visitor.post("/api/listings").status_code == 401
+        assert visitor.post("/api/auth/login", json={"password": "wrong"}).status_code == 401
+        login = visitor.post("/api/auth/login", json={"password": "workflow-test-password"})
+        assert login.status_code == 204
+        assert "httponly" in login.headers["set-cookie"].lower()
+        assert visitor.get("/api/auth/session").json()["authenticated"] is True
+        assert visitor.get("/api/status").status_code == 200
+        assert visitor.post("/api/auth/logout").status_code == 204
+        assert visitor.get("/api/history").status_code == 401

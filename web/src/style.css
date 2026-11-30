@@ -261,3 +261,16 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
   outline-offset: 1px;
 }
 :is(input, select)[aria-invalid="true"] { border-color: #b42318; }
+
+.auth-page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 15px;
+  background: radial-gradient(ellipse at center, #e8f1e7, transparent 68%);
+}
+.auth-panel { width: min(100%, 420px); padding: clamp(20px, 5vw, 34px); }
+.auth-panel h1 { font-size: 1.65rem; margin: 24px 0 16px; }
+.auth-panel label { margin-bottom: 6px; }
+.auth-panel > p { line-height: 1.85; }
+.auth-notice { margin-inline: auto; max-width: 1160px; }
