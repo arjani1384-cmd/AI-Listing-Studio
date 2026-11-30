@@ -1,14 +1,18 @@
+import hashlib
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from backend import auth, images, listings, main
+from backend import auth, images, listings, main, plans
+from backend.history import history_db
 
 CLIENT = TestClient(main.app)
 DETAILS = {"category": "هدفون", "model": "مدل الف", "condition": "used"}
@@ -300,46 +304,152 @@ def test_other_account_has_separate_history():
         assert visitor.get("/api/history").json() == []
 
 
-def test_guest_allowance_survives_registration_until_subscription(monkeypatch):
-    from backend import plans
-    from backend.history import history_db
+def generate_for(client, kind, photo=None):
+    return client.post(
+        "/api/listings" if kind == "listing" else "/api/studio",
+        files={"image": ("product.jpg", SAMPLE.read_bytes() if photo is None else photo)},
+        data={"details": json.dumps(DETAILS)} if kind == "listing" else None,
+    )
 
+
+def remaining_quotas(client):
+    return {
+        kind: quota["remaining"]
+        for kind, quota in client.get("/api/auth/session").json()["quotas"].items()
+    }
+
+
+@pytest.mark.parametrize("first, second", [("listing", "studio"), ("studio", "listing")])
+def test_generation_quotas_are_independent(monkeypatch, first, second):
     monkeypatch.setenv("AI_PROVIDER", "demo")
-    with TestClient(main.app) as guest:
-        assert guest.get("/api/auth/session").json()["remaining"] == 3
+    monkeypatch.setattr(main, "studio_png", lambda _: b"png")
 
-        def generate(photo):
-            return guest.post(
-                "/api/listings",
-                files={"image": ("product.jpg", photo)},
-                data={"details": json.dumps(DETAILS)},
-            )
+    for _ in range(3):
+        assert generate_for(CLIENT, first).status_code == 200
+    assert generate_for(CLIENT, first).status_code == 403
+    assert remaining_quotas(CLIENT) == {first: 0, second: 3}
+    for _ in range(3):
+        assert generate_for(CLIENT, second).status_code == 200
+    assert generate_for(CLIENT, second).status_code == 403
 
-        def studio():
-            return guest.post("/api/studio", files={"image": ("product.jpg", SAMPLE.read_bytes())})
+    quotas = CLIENT.get("/api/auth/session").json()["quotas"]
+    for quota in quotas.values():
+        assert quota["remaining"] == 0
+        assert len(quota["usage"]) == 3
+    assert all(entry["title"] for entry in quotas["listing"]["usage"])
+    assert all(entry["title"] is None for entry in quotas["studio"]["usage"])
 
-        monkeypatch.setattr(main, "studio_png", lambda _: b"png")
-        assert studio().status_code == 200
-        assert generate(b"invalid").status_code == 422
-        for _ in range(3):
-            assert generate(SAMPLE.read_bytes()).status_code == 200
-        assert studio().status_code == 403
-        assert generate(SAMPLE.read_bytes()).status_code == 403
-        assert (
-            guest.post("/api/auth/register", json={**CREDENTIALS, "username": "buyer"}).status_code
-            == 204
+
+def test_failed_generation_does_not_consume_quota(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "demo")
+    for kind in ("listing", "studio"):
+        assert generate_for(CLIENT, kind, b"invalid").status_code == 422
+
+    def unavailable(_):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(main, "studio_png", unavailable)
+    assert generate_for(CLIENT, "studio").status_code == 503
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    assert generate_for(CLIENT, "listing").status_code == 503
+
+    quotas = CLIENT.get("/api/auth/session").json()["quotas"]
+    assert quotas == {
+        "listing": {"limit": 3, "remaining": 3, "usage": []},
+        "studio": {"limit": 3, "remaining": 3, "usage": []},
+    }
+
+
+def test_legacy_generation_records_count_as_listing_usage(monkeypatch, tmp_path):
+    monkeypatch.setenv("LISTING_HISTORY_DB", str(tmp_path / "legacy.sqlite3"))
+    now = plans.time.time()
+    with history_db(registry=True) as db:
+        db.execute("CREATE TABLE guests (id INTEGER PRIMARY KEY, digest TEXT UNIQUE)")
+        db.execute("INSERT INTO guests VALUES (1, ?)", (hashlib.sha256(b"legacy").hexdigest(),))
+        db.execute("""CREATE TABLE generations
+                   (id TEXT PRIMARY KEY, guest INTEGER, account INTEGER, created REAL, pending INTEGER)""")
+        db.executemany(
+            "INSERT INTO generations VALUES (?,1,NULL,?,0)",
+            [("current", now - 60), ("old", now - plans.MONTH - 60)],
         )
-        state = guest.get("/api/auth/session").json()
-        assert state["remaining"] == 0
-        assert studio().status_code == 403
-        assert generate(SAMPLE.read_bytes()).status_code == 403
+        db.execute("CREATE TABLE generation_titles (id TEXT PRIMARY KEY, title TEXT)")
+        db.execute("INSERT INTO generation_titles VALUES ('current', 'Previous listing')")
+
+    with TestClient(main.app, cookies={plans.COOKIE: "legacy"}) as guest:
+        quotas = guest.get("/api/auth/session").json()["quotas"]
+        assert quotas["listing"]["remaining"] == 2
+        assert quotas["listing"]["usage"] == [{"time": now - 60, "title": "Previous listing"}]
+        assert quotas["studio"] == {"limit": 3, "remaining": 3, "usage": []}
+
+
+def test_guest_allowances_survive_registration_until_subscription(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "demo")
+    monkeypatch.setattr(main, "studio_png", lambda _: b"png")
+    with TestClient(main.app) as guest:
+        assert remaining_quotas(guest) == {"listing": 3, "studio": 3}
+        for kind in ("listing", "studio"):
+            for _ in range(3):
+                assert generate_for(guest, kind).status_code == 200
+        buyer = {**CREDENTIALS, "username": "buyer"}
+        assert guest.post("/api/auth/register", json=buyer).status_code == 204
+
+    with TestClient(main.app) as buyer_browser:
+        assert buyer_browser.post("/api/auth/login", json=buyer).status_code == 204
+        state = buyer_browser.get("/api/auth/session").json()
+        assert remaining_quotas(buyer_browser) == {"listing": 0, "studio": 0}
+        for kind in ("listing", "studio"):
+            assert len(state["quotas"][kind]["usage"]) == 3
+            assert generate_for(buyer_browser, kind).status_code == 403
+
         with history_db(registry=True) as db:
             db.execute(
                 "INSERT INTO subscriptions VALUES (?,?)",
                 (state["accountId"], plans.time.time() + 86400),
             )
-        assert generate(SAMPLE.read_bytes()).status_code == 200
-        assert studio().status_code == 200
+        assert buyer_browser.get("/api/auth/session").json()["paid"]
+        for kind in ("listing", "studio"):
+            for _ in range(4):
+                assert generate_for(buyer_browser, kind).status_code == 200
+        paid_quotas = buyer_browser.get("/api/auth/session").json()["quotas"]
+        assert paid_quotas == state["quotas"]
+
+
+def test_concurrent_generations_cannot_exceed_either_quota(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "demo")
+    monkeypatch.setattr(main, "studio_png", lambda _: b"png")
+    for kind in ("listing", "studio"):
+        for _ in range(2):
+            assert generate_for(CLIENT, kind).status_code == 200
+
+    started = {kind: Event() for kind in ("listing", "studio")}
+    release = Event()
+    demo_listing = main.demo_listing
+
+    def wait_for_release(kind):
+        started[kind].set()
+        assert release.wait(timeout=10)
+
+    def slow_listing(seller):
+        wait_for_release("listing")
+        return demo_listing(seller)
+
+    def slow_studio(_):
+        wait_for_release("studio")
+        return b"png"
+
+    monkeypatch.setattr(main, "demo_listing", slow_listing)
+    monkeypatch.setattr(main, "studio_png", slow_studio)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        running = [pool.submit(generate_for, CLIENT, kind) for kind in started]
+        try:
+            assert all(event.wait(timeout=10) for event in started.values())
+            for kind in started:
+                assert generate_for(CLIENT, kind).status_code == 403
+        finally:
+            release.set()
+        assert [response.result().status_code for response in running] == [200, 200]
+    assert remaining_quotas(CLIENT) == {"listing": 0, "studio": 0}
 
 
 def test_existing_guest_history_can_move_to_account_without_new_generation():
@@ -358,7 +468,7 @@ def test_existing_guest_history_can_move_to_account_without_new_generation():
         assert browser.post("/api/auth/import-guest-history").json()["moved"] == 1
         assert browser.post("/api/auth/import-guest-history").json()["moved"] == 0
         assert browser.get("/api/history").json()[0]["id"] == item["id"]
-        assert browser.get("/api/auth/session").json()["remaining"] == 3
+        assert remaining_quotas(browser) == {"listing": 3, "studio": 3}
 
 
 def test_demo_order_lifecycle(monkeypatch):

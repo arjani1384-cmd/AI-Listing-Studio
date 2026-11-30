@@ -13,6 +13,11 @@ from .history import history_db
 
 MONTH = 30 * 86400
 LIMIT = 3
+RESERVATION_TIMEOUT = 3600
+QUOTA_ERRORS = {
+    "listing": "سهمیهٔ سه آگهی در ۳۰ روز تکمیل شده. برای ادامه اشتراک تهیه کن.",
+    "studio": "سهمیهٔ سه تصویر استودیویی در ۳۰ روز تکمیل شده. برای ادامه اشتراک تهیه کن.",
+}
 COOKIE = "studio_guest"
 
 
@@ -39,9 +44,21 @@ def tables(db):
                (id TEXT PRIMARY KEY, account INTEGER, amount INTEGER, days INTEGER, status TEXT, until REAL)""")
     db.execute("CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY, digest TEXT UNIQUE)")
     db.execute("""CREATE TABLE IF NOT EXISTS generations
-               (id TEXT PRIMARY KEY, guest INTEGER, account INTEGER, created REAL, pending INTEGER)""")
+               (id TEXT PRIMARY KEY, guest INTEGER, account INTEGER, created REAL, pending INTEGER,
+                kind TEXT NOT NULL DEFAULT 'listing')""")
+    if not has_generation_kind(db):
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if not has_generation_kind(db):
+                db.execute(
+                    "ALTER TABLE generations ADD COLUMN kind TEXT NOT NULL DEFAULT 'listing'"
+                )
     db.execute("CREATE TABLE IF NOT EXISTS generation_titles (id TEXT PRIMARY KEY, title TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS subscriptions (account INTEGER PRIMARY KEY, until REAL)")
+
+
+def has_generation_kind(db):
+    return any(column[1] == "kind" for column in db.execute("PRAGMA table_info(generations)"))
 
 
 def guest_id(request, response=None):
@@ -70,49 +87,84 @@ def guest_id(request, response=None):
         return key
 
 
-def allowance(guest, account, reserve=False):
-    now = time.time()
+def generation_usage(db, guest, account, now):
+    return db.execute(
+        """SELECT g.kind, g.created, g.pending,
+                  CASE WHEN g.account IS NULL OR g.account=? THEN t.title END
+           FROM generations g LEFT JOIN generation_titles t ON t.id=g.id
+           WHERE ((guest=? AND (account IS NULL OR ? IS NULL)) OR account=?)
+             AND created>? AND (pending=0 OR created>?)
+           ORDER BY created DESC""",
+        (account, guest, account, account, now - MONTH, now - RESERVATION_TIMEOUT),
+    ).fetchall()
+
+
+def allowance(guest, account):
+    with history_db(registry=True) as db:
+        tables(db)
+        db.execute("BEGIN")
+        now = time.time()
+        until = active_until(db, account)
+        usage = generation_usage(db, guest, account, now)
+        quotas = {}
+        for kind in QUOTA_ERRORS:
+            entries = [row for row in usage if row[0] == kind]
+            quotas[kind] = {
+                "limit": LIMIT,
+                "remaining": max(0, LIMIT - len(entries)),
+                "usage": [
+                    {"time": created, "title": title}
+                    for _, created, pending, title in entries
+                    if not pending
+                ],
+            }
+        return {
+            "paid": until > now,
+            "until": until,
+            "demoCheckout": demo_checkout(),
+            "amount": PRICE,
+            "quotas": quotas,
+            "purchaseUrl": os.getenv("STUDIO_PURCHASE_URL", ""),
+        }
+
+
+def reserve(guest, account, kind):
     with history_db(registry=True) as db:
         tables(db)
         db.execute("BEGIN IMMEDIATE")
-        until = active_until(db, account)
-        paid = until > now
-        usage = db.execute(
-            """SELECT g.created, g.pending, CASE WHEN g.account IS NULL OR g.account=? THEN t.title END
-               FROM generations g LEFT JOIN generation_titles t ON t.id=g.id WHERE ((guest=? AND (account IS NULL OR ? IS NULL)) OR account=?)
-                          AND created>? AND (pending=0 OR created>?) ORDER BY created DESC""",
-            (account, guest, account, account, now - MONTH, now - 3600),
-        ).fetchall()
-        remaining = max(0, LIMIT - len(usage))
-        if not reserve:
-            return {
-                "paid": paid,
-                "until": until,
-                "demoCheckout": demo_checkout(),
-                "amount": PRICE,
-                "remaining": remaining,
-                "usage": [{"time": row[0], "title": row[2]} for row in usage if not row[1]],
-                "purchaseUrl": os.getenv("STUDIO_PURCHASE_URL", ""),
-            }
-        if paid:
+        now = time.time()
+        if active_until(db, account) > now:
             return None
-        if not remaining:
-            raise HTTPException(
-                403, "سهمیهٔ سه آگهی در ۳۰ روز تکمیل شده. برای ادامه اشتراک تهیه کن."
-            )
+        usage = generation_usage(db, guest, account, now)
+        if sum(row[0] == kind for row in usage) >= LIMIT:
+            raise HTTPException(403, QUOTA_ERRORS[kind])
         key = uuid4().hex
-        db.execute("INSERT INTO generations VALUES (?,?,?,?,1)", (key, guest, account, now))
+        db.execute(
+            "INSERT INTO generations (id, guest, account, created, pending, kind) VALUES (?,?,?,?,1,?)",
+            (key, guest, account, now, kind),
+        )
         return key
 
 
 def finish(key, success, title=None):
-    if key:
-        with history_db(registry=True) as db:
-            if success:
-                db.execute("INSERT OR REPLACE INTO generation_titles VALUES (?,?)", (key, title))
-                db.execute("UPDATE generations SET pending=0 WHERE id=?", (key,))
-            else:
-                db.execute("DELETE FROM generations WHERE id=?", (key,))
+    if key is None:
+        return
+    with history_db(registry=True) as db:
+        db.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        if success:
+            updated = db.execute(
+                """UPDATE generations SET pending=0, created=?
+                   WHERE id=? AND pending=1 AND created>?""",
+                (now, key, now - RESERVATION_TIMEOUT),
+            ).rowcount
+            if updated:
+                if title is not None:
+                    db.execute("INSERT INTO generation_titles VALUES (?,?)", (key, title))
+                return
+        db.execute("DELETE FROM generations WHERE id=? AND pending=1", (key,))
+    if success:
+        raise HTTPException(503, "زمان پردازش تمام شد. دوباره تلاش کن.")
 
 
 if __name__ == "__main__":
