@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from backend import images, listings, main
+from backend import auth, images, listings, main
 
 CLIENT = TestClient(main.app)
 DETAILS = {"category": "هدفون", "model": "مدل الف", "condition": "used"}
@@ -17,13 +17,15 @@ PRICE = {"min_toman": 1000, "max_toman": 2000, "confidence": "low", "basis": "و
 SAMPLE = Path(__file__).resolve().parents[1] / "web" / "public" / "sample-headphones.jpg"
 
 
+CREDENTIALS = {"username": "studio-owner", "password": "workflow-test-password"}
+
+
 @pytest.fixture(autouse=True)
-def authenticated_studio(monkeypatch):
-    monkeypatch.setenv("STUDIO_PASSWORD", "workflow-test-password")
-    assert (
-        CLIENT.post("/api/auth/login", json={"password": "workflow-test-password"}).status_code
-        == 204
-    )
+def authenticated_studio(monkeypatch, tmp_path):
+    monkeypatch.setenv("LISTING_HISTORY_DB", str(tmp_path / "history.sqlite3"))
+    monkeypatch.delenv("STUDIO_PASSWORD", raising=False)
+    auth.attempts.clear()
+    assert CLIENT.post("/api/auth/setup", json=CREDENTIALS).status_code == 204
     yield
     CLIENT.post("/api/auth/logout")
 
@@ -255,12 +257,31 @@ def test_local_provider_analyzes_photo_without_market_price(monkeypatch):
 def test_login_protects_history_and_logout_revokes_session():
     with TestClient(main.app) as visitor:
         assert visitor.get("/api/history").status_code == 401
+        assert visitor.post("/api/auth/setup", json=CREDENTIALS).status_code == 409
         assert visitor.post("/api/listings").status_code == 401
-        assert visitor.post("/api/auth/login", json={"password": "wrong"}).status_code == 401
-        login = visitor.post("/api/auth/login", json={"password": "workflow-test-password"})
+        assert visitor.post("/api/auth/login", json={**CREDENTIALS, "password": "wrong-password"}).status_code == 401
+        login = visitor.post("/api/auth/login", json=CREDENTIALS)
         assert login.status_code == 204
         assert "httponly" in login.headers["set-cookie"].lower()
         assert visitor.get("/api/auth/session").json()["authenticated"] is True
         assert visitor.get("/api/status").status_code == 200
         assert visitor.post("/api/auth/logout").status_code == 204
         assert visitor.get("/api/history").status_code == 401
+
+
+def test_first_setup_requires_previous_password_when_configured(monkeypatch, tmp_path):
+    monkeypatch.setenv("LISTING_HISTORY_DB", str(tmp_path / "previous.sqlite3"))
+    monkeypatch.setenv("STUDIO_PASSWORD", "previous-password")
+    with TestClient(main.app) as visitor:
+        status = visitor.get("/api/auth/session").json()
+        assert status["setupRequired"] is True
+        assert status["legacyPasswordRequired"] is True
+        assert visitor.post("/api/auth/setup", json=CREDENTIALS).status_code == 401
+        setup = {**CREDENTIALS, "previous_password": "previous-password"}
+        assert visitor.post("/api/auth/setup", json=setup).status_code == 204
+        assert visitor.get("/api/history").status_code == 200
+
+    monkeypatch.delenv("STUDIO_PASSWORD")
+    with TestClient(main.app) as visitor:
+        assert visitor.get("/api/auth/session").json()["setupRequired"] is False
+        assert visitor.post("/api/auth/login", json=CREDENTIALS).status_code == 204

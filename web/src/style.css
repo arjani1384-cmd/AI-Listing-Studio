@@ -274,3 +274,9 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .auth-panel label { margin-bottom: 6px; }
 .auth-panel > p { line-height: 1.85; }
 .auth-notice { margin-inline: auto; max-width: 1160px; }
+
+.auth-panel form { display: grid; gap: 15px; }
+.auth-panel form small { display: block; margin-top: 5px; line-height: 1.7; }
+.auth-password { display: flex; gap: 8px; }
+.auth-password input { min-width: 0; flex: 1; }
+.auth-password .button { padding-inline: 12px; }
