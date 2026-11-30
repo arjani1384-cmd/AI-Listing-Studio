@@ -111,18 +111,32 @@ function Button({ icon: Icon, children, waiting, className = '', ...props }) {
   </button>;
 }
 
-function QuotaCounter({ label, quota, paid }) {
+function QuotaCounter({ icon: Icon, label, quota, paid }) {
+  const exhausted = !paid && quota.remaining === 0;
   return <section className="quota-counter">
+    <span className="icon-chip quota-icon" aria-hidden="true"><Icon size={17} /></span>
+    <div className="quota-reading">
+      <div className="quota-label">
+        <h3>{label}</h3>
+        {exhausted && <span className="quota-empty">سهمیه تمام شد</span>}
+      </div>
+      <p role="status">{paid ? 'نامحدود' :
+        `${quota.remaining.toLocaleString('fa-IR')} از ${quota.limit.toLocaleString('fa-IR')} باقی‌مانده`}</p>
+    </div>
+    <span className="quota-markers" aria-hidden="true">
+      {Array.from({ length: quota.limit }, (_, index) =>
+        <span key={index} data-available={paid || index < quota.remaining} />)}
+    </span>
+  </section>;
+}
+
+function QuotaUsage({ label, usage }) {
+  return <section>
     <h3>{label}</h3>
-    <p role="status">{paid ? 'نامحدود' :
-      `${quota.remaining.toLocaleString('fa-IR')} از ${quota.limit.toLocaleString('fa-IR')} فرصت باقی مانده`}</p>
-    <details>
-      <summary>ریز مصرف {label}</summary>
-      {quota.usage.length > 0 ? <ul>{quota.usage.map((entry, index) => <li key={index}>
-        {entry.title && <>{entry.title} — </>}
-        {new Date(entry.time * 1000).toLocaleString('fa-IR')}
-      </li>)}</ul> : <p>هنوز مصرفی در این بازه ثبت نشده است.</p>}
-    </details>
+    {usage.length > 0 ? <ul>{usage.map((entry, index) => <li key={index}>
+      {entry.title && <>{entry.title} — </>}
+      {new Date(entry.time * 1000).toLocaleString('fa-IR')}
+    </li>)}</ul> : <p>هنوز مصرفی در این بازه ثبت نشده است.</p>}
   </section>;
 }
 
@@ -513,18 +527,33 @@ function App({ onLogout, accountId, plan, refresh }) {
       </div>
     </header>
     <main>
-      <section className="panel" aria-labelledby="quota-title">
-        <h2 id="quota-title">سهمیهٔ تولید در ۳۰ روز اخیر</h2>
-        {plan.paid && <p>اشتراک فعال تا {new Date(plan.until * 1000).toLocaleDateString('fa-IR')}</p>}
-        <p>هر تولید موفق، حتی تولید دوباره، از سهمیهٔ همان قابلیت کم می‌شود.</p>
-        <div className="quota-grid">
-          <QuotaCounter label="متن آگهی" quota={listingQuota} paid={plan.paid} />
-          <QuotaCounter label="تصویر استودیویی" quota={studioQuota} paid={plan.paid} />
+      <section className="panel quota-bar" aria-label="سهمیهٔ تولید">
+        <div className="quota-row">
+          <QuotaCounter icon={FileText} label="متن آگهی" quota={listingQuota} paid={plan.paid} />
+          <QuotaCounter icon={Camera} label="تصویر استودیویی" quota={studioQuota} paid={plan.paid} />
+          {plan.demoCheckout && <a className="button outline quota-purchase" href="#/checkout">
+            {plan.paid ? 'تمدید اشتراک' : 'خرید اشتراک'}
+          </a>}
+          {!plan.demoCheckout && (listingExhausted || studioExhausted) && (!plan.authenticated ?
+            <a className="button outline quota-purchase" href="#/register">خرید اشتراک</a> : plan.purchaseUrl &&
+            <a className="button outline quota-purchase" href={plan.purchaseUrl}>خرید اشتراک</a>)}
         </div>
-        {plan.demoCheckout && <a className="button outline billing-link" href="#/checkout">{plan.paid ? 'تمدید اشتراک' : 'خرید اشتراک'}</a>}
-        {!plan.demoCheckout && (listingExhausted || studioExhausted) && <p>{!plan.authenticated ?
-          <a href="#/register">برای تهیهٔ اشتراک حساب بساز</a> : plan.purchaseUrl ?
-          <a href={plan.purchaseUrl}>تهیهٔ اشتراک</a> : 'برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.'}</p>}
+        <div className="quota-footer">
+          <p>{plan.paid ?
+            `اشتراک فعال تا ${new Date(plan.until * 1000).toLocaleDateString('fa-IR')}` : 'بازهٔ متحرک ۳۰روزه'}</p>
+          <details className="quota-details">
+            <summary>ریز مصرف</summary>
+            <div className="quota-details-body">
+              <p>هر تولید موفق، حتی تولید دوباره، از سهمیهٔ همان قابلیت کم می‌شود.</p>
+              <div className="quota-usage">
+                <QuotaUsage label="متن آگهی" usage={listingQuota.usage} />
+                <QuotaUsage label="تصویر استودیویی" usage={studioQuota.usage} />
+              </div>
+              {!plan.demoCheckout && plan.authenticated && !plan.purchaseUrl &&
+                (listingExhausted || studioExhausted) && <p>برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.</p>}
+            </div>
+          </details>
+        </div>
       </section>
 
       {plan.authenticated && plan.guestHistoryCount > 0 && <div className="panel">
