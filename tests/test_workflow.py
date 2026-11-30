@@ -354,3 +354,24 @@ def test_existing_guest_history_can_move_to_account_without_new_generation():
         assert browser.post("/api/auth/import-guest-history").json()["moved"] == 0
         assert browser.get("/api/history").json()[0]["id"] == item["id"]
         assert browser.get("/api/auth/session").json()["remaining"] == 3
+
+
+def test_demo_order_lifecycle(monkeypatch):
+    monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "1")
+
+    def order():
+        return "/api/demo-orders/" + CLIENT.post("/api/demo-orders").json()["id"]
+
+    cancelled = order()
+    assert CLIENT.post(cancelled + "/cancel").json()["status"] == "cancelled"
+    assert CLIENT.post(cancelled + "/pay").json()["status"] == "cancelled"
+    first = order()
+    receipt = CLIENT.post(first + "/pay").json()
+    assert receipt["amount"] == 99000
+    assert CLIENT.get(first).json() == CLIENT.post(first + "/pay").json() == receipt
+    renewed = CLIENT.post(order() + "/pay").json()
+    assert renewed["until"] == receipt["until"] + 30 * 86400
+    assert CLIENT.get("/api/auth/session").json()["paid"]
+    monkeypatch.delenv("STUDIO_DEMO_CHECKOUT")
+    assert not CLIENT.get("/api/auth/session").json()["paid"]
+    assert CLIENT.post("/api/demo-orders").status_code == 404

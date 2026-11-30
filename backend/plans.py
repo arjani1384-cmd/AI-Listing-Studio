@@ -16,7 +16,27 @@ LIMIT = 3
 COOKIE = "studio_guest"
 
 
+PRICE = 99000
+
+
+def demo_checkout():
+    return os.getenv("STUDIO_DEMO_CHECKOUT") == "1"
+
+
+def active_until(db, account):
+    row = db.execute("SELECT until FROM subscriptions WHERE account=?", (account,)).fetchone()
+    until = row[0] if row else 0
+    if demo_checkout():
+        trial = db.execute(
+            "SELECT max(until) FROM demo_orders WHERE account=? AND status='paid'", (account,)
+        ).fetchone()[0]
+        until = max(until, trial or 0)
+    return until
+
+
 def tables(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS demo_orders
+               (id TEXT PRIMARY KEY, account INTEGER, amount INTEGER, days INTEGER, status TEXT, until REAL)""")
     db.execute("CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY, digest TEXT UNIQUE)")
     db.execute("""CREATE TABLE IF NOT EXISTS generations
                (id TEXT PRIMARY KEY, guest INTEGER, account INTEGER, created REAL, pending INTEGER)""")
@@ -55,9 +75,8 @@ def allowance(guest, account, reserve=False):
     with history_db(registry=True) as db:
         tables(db)
         db.execute("BEGIN IMMEDIATE")
-        paid = db.execute(
-            "SELECT 1 FROM subscriptions WHERE account=? AND until>?", (account, now)
-        ).fetchone()
+        until = active_until(db, account)
+        paid = until > now
         usage = db.execute(
             """SELECT g.created, g.pending, CASE WHEN g.account IS NULL OR g.account=? THEN t.title END
                FROM generations g LEFT JOIN generation_titles t ON t.id=g.id WHERE ((guest=? AND (account IS NULL OR ? IS NULL)) OR account=?)
@@ -67,7 +86,10 @@ def allowance(guest, account, reserve=False):
         remaining = max(0, LIMIT - len(usage))
         if not reserve:
             return {
-                "paid": bool(paid),
+                "paid": paid,
+                "until": until,
+                "demoCheckout": demo_checkout(),
+                "amount": PRICE,
                 "remaining": remaining,
                 "usage": [{"time": row[0], "title": row[2]} for row in usage if not row[1]],
                 "purchaseUrl": os.getenv("STUDIO_PURCHASE_URL", ""),
