@@ -9,11 +9,11 @@ from threading import Lock
 from time import monotonic
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from . import plans
-from .history import history_db, history_partition
+from .history import history_db, history_partition, history_path
 
 router = APIRouter(prefix="/api/auth")
 COOKIE_NAME = "listing_studio_session"
@@ -93,6 +93,40 @@ def require_same_origin(request: Request):
         raise HTTPException(403, "مبدأ درخواست معتبر نیست.")
 
 
+def guest_history_count(guest):
+    path = history_path(-guest)
+    if not path.is_file():
+        return 0
+    with history_db(registry=True) as db:
+        db.execute("ATTACH DATABASE ? AS guest_store", (str(path),))
+        return db.execute(
+            "SELECT count(*) FROM guest_store.listing_history WHERE payload IS NOT NULL"
+        ).fetchone()[0]
+
+
+@router.post("/import-guest-history", dependencies=[Depends(require_session)])
+def import_guest_history(request: Request):
+    if not request.state.account:
+        raise HTTPException(401, "ابتدا وارد حساب شو.")
+    guest = request.state.guest
+    if not guest or not history_path(-guest).is_file():
+        return {"moved": 0}
+    with history_db() as db:
+        db.execute("ATTACH DATABASE ? AS guest_store", (str(history_path(-guest)),))
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TEMP TABLE incoming AS SELECT id FROM guest_store.listing_history
+                      WHERE payload IS NOT NULL AND id NOT IN (SELECT id FROM main.listing_history)""")
+        moved = db.execute("""INSERT INTO main.listing_history SELECT * FROM guest_store.listing_history
+                              WHERE id IN (SELECT id FROM incoming)""").rowcount
+        db.execute("""INSERT INTO main.listing_photos SELECT * FROM guest_store.listing_photos
+                      WHERE id IN (SELECT id FROM incoming)""")
+        db.execute("DELETE FROM guest_store.listing_photos WHERE id IN (SELECT id FROM incoming)")
+        db.execute(
+            "UPDATE guest_store.listing_history SET payload=NULL WHERE id IN (SELECT id FROM incoming)"
+        )
+    return {"moved": moved}
+
+
 @router.get("/session")
 def session_status(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
@@ -102,6 +136,7 @@ def session_status(request: Request, response: Response):
     guest = plans.guest_id(request, response)
     return {
         "authenticated": authenticated,
+        "guestHistoryCount": guest_history_count(guest) if authenticated else 0,
         "accountId": account_id if authenticated else -guest,
         **plans.allowance(guest, account_id if authenticated else None),
     }

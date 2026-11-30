@@ -20,6 +20,7 @@ def tables(db):
     db.execute("CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY, digest TEXT UNIQUE)")
     db.execute("""CREATE TABLE IF NOT EXISTS generations
                (id TEXT PRIMARY KEY, guest INTEGER, account INTEGER, created REAL, pending INTEGER)""")
+    db.execute("CREATE TABLE IF NOT EXISTS generation_titles (id TEXT PRIMARY KEY, title TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS subscriptions (account INTEGER PRIMARY KEY, until REAL)")
 
 
@@ -57,16 +58,18 @@ def allowance(guest, account, reserve=False):
         paid = db.execute(
             "SELECT 1 FROM subscriptions WHERE account=? AND until>?", (account, now)
         ).fetchone()
-        used = db.execute(
-            """SELECT count(*) FROM generations WHERE (guest=? OR account=?)
-                          AND created>? AND (pending=0 OR created>?)""",
-            (guest, account, now - MONTH, now - 3600),
-        ).fetchone()[0]
-        remaining = max(0, LIMIT - used)
+        usage = db.execute(
+            """SELECT g.created, g.pending, CASE WHEN g.account IS NULL OR g.account=? THEN t.title END
+               FROM generations g LEFT JOIN generation_titles t ON t.id=g.id WHERE ((guest=? AND (account IS NULL OR ? IS NULL)) OR account=?)
+                          AND created>? AND (pending=0 OR created>?) ORDER BY created DESC""",
+            (account, guest, account, account, now - MONTH, now - 3600),
+        ).fetchall()
+        remaining = max(0, LIMIT - len(usage))
         if not reserve:
             return {
                 "paid": bool(paid),
                 "remaining": remaining,
+                "usage": [{"time": row[0], "title": row[2]} for row in usage if not row[1]],
                 "purchaseUrl": os.getenv("STUDIO_PURCHASE_URL", ""),
             }
         if paid:
@@ -80,10 +83,11 @@ def allowance(guest, account, reserve=False):
         return key
 
 
-def finish(key, success):
+def finish(key, success, title=None):
     if key:
         with history_db(registry=True) as db:
             if success:
+                db.execute("INSERT OR REPLACE INTO generation_titles VALUES (?,?)", (key, title))
                 db.execute("UPDATE generations SET pending=0 WHERE id=?", (key,))
             else:
                 db.execute("DELETE FROM generations WHERE id=?", (key,))

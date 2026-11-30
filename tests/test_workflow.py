@@ -335,3 +335,22 @@ def test_guest_allowance_survives_registration_until_subscription(monkeypatch):
             )
         assert generate(SAMPLE.read_bytes()).status_code == 200
         assert studio().status_code == 200
+
+
+def test_existing_guest_history_can_move_to_account_without_new_generation():
+    with TestClient(main.app) as browser:
+        browser.get("/api/auth/session")
+        item = {
+            "id": "cb0ea4b8-2025-4476-b9cc-ccc17baab134",
+            "createdAt": 1,
+            "title": "guest",
+            "description": "saved listing",
+            "featureText": "",
+        }
+        assert browser.post("/api/history", json=[item]).status_code == 204
+        assert browser.post("/api/auth/login", json=CREDENTIALS).status_code == 204
+        assert browser.get("/api/auth/session").json()["guestHistoryCount"] == 1
+        assert browser.post("/api/auth/import-guest-history").json()["moved"] == 1
+        assert browser.post("/api/auth/import-guest-history").json()["moved"] == 0
+        assert browser.get("/api/history").json()[0]["id"] == item["id"]
+        assert browser.get("/api/auth/session").json()["remaining"] == 3

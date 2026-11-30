@@ -153,13 +153,12 @@ async def listing(
 
     def metered_generation():
         reservation = plans.allowance(request.state.guest, request.state.account, reserve=True)
-        success = False
+        result = None
         try:
             result = generate()
-            success = True
             return result
         finally:
-            plans.finish(reservation, success)
+            plans.finish(reservation, result is not None, result.get("title") if result else None)
 
     return await run_in_threadpool(metered_generation)
 
