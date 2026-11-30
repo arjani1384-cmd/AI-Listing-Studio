@@ -238,10 +238,15 @@ def test_rejects_punctuation_category_and_validates_photos_on_upload(monkeypatch
 def test_local_provider_analyzes_photo_without_market_price(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "ollama")
 
-    def mock_chat(self, url, *, json):
-        assert url == "http://127.0.0.1:11434/api/chat"
-        assert json["model"] == "qwen2.5vl:3b"
-        assert json["messages"][1]["images"]
+    original_post = httpx.Client.post
+
+    def mock_chat(self, url, **kwargs):
+        if str(url) != "http://127.0.0.1:11434/api/chat":
+            return original_post(self, url, **kwargs)
+
+        payload = kwargs["json"]
+        assert payload["model"] == "qwen2.5vl:3b"
+        assert payload["messages"][1]["images"]
         return httpx.Response(
             200,
             request=httpx.Request("POST", url),
