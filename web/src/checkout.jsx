@@ -1,17 +1,11 @@
 import React, {useEffect, useState} from 'react';
 
-export default function Checkout({plan, refresh}) {
-  const prefix = '#/receipt/';
-  const current = () => window.location.hash.startsWith(prefix) ? window.location.hash.slice(prefix.length) : '';
-  const [order, setOrder] = useState(current);
+import { ArrowRight, Check, CreditCard, ReceiptText, CircleX } from 'lucide-react';
+
+export default function Checkout({plan, refresh, order}) {
   const [item, setItem] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    const change = () => { setOrder(current()); setItem(null); setError(''); };
-    window.addEventListener('hashchange', change);
-    return () => window.removeEventListener('hashchange', change);
-  }, []);
   useEffect(() => {
     if (!order || !plan.authenticated) return;
     let active = true;
@@ -37,18 +31,43 @@ export default function Checkout({plan, refresh}) {
     finally { setBusy(false); }
   }
   const price = (item?.amount ?? plan.amount).toLocaleString('fa-IR');
-  return <section className="panel">
-    <h2>{order ? 'رسید سفارش آزمایشی' : 'اشتراک ۳۰ روزه'}</h2>
-    <p>تولید نامحدود آگهی و عکس استودیویی · {price} تومان</p>
-    <p>پرداخت شبیه‌سازی می‌شود و پولی برداشت نمی‌شود.</p>
-    {error && <p role="alert">{error}</p>}
-    {!plan.authenticated ? <a className="button primary" href="#/login">ورود برای خرید اشتراک</a> :
-      !order ? <button className="button primary" disabled={busy} onClick={() => submit()}>{plan.paid ? 'تمدید آزمایشی' : 'خرید آزمایشی'}</button> :
-      item?.status === 'pending' ? <div className="quota-actions">
-        <button className="button primary" disabled={busy} onClick={() => submit('pay')}>پرداخت موفق آزمایشی</button>
-        <button className="button outline" disabled={busy} onClick={() => submit('cancel')}>انصراف</button>
-      </div> : item && <p role="status">{item.status === 'paid' ?
-        'پرداخت آزمایشی موفق بود. اعتبار اشتراک تا ' + new Date(item.until * 1000).toLocaleDateString('fa-IR') : 'سفارش لغو شد.'}</p>}
-    {order && <a href="#">بازگشت به استودیو</a>}
-  </section>;
+  const paid = item?.status === 'paid';
+  const cancelled = item?.status === 'cancelled';
+  const finished = paid || cancelled;
+  const loading = order && !item && plan.authenticated;
+  const Icon = paid ? Check : cancelled ? CircleX : CreditCard;
+  const title = paid ? 'پرداخت موفق بود' : cancelled ? 'سفارش لغو شد' :
+    order ? 'تأیید پرداخت' : plan.paid ? 'تمدید اشتراک استودیو' : 'خرید اشتراک استودیو';
+  return <main className="billing-page">
+    <nav aria-label="مسیر خرید"><a href="#"><ArrowRight size={17}/> استودیو آگهی</a></nav>
+    <section className="billing-card" aria-labelledby="billing-title">
+      <header className={'billing-head' + (cancelled ? ' cancelled' : '')}>
+        <span className="billing-symbol"><Icon size={28} aria-hidden="true"/></span>
+        <h1 id="billing-title">{title}</h1>
+        {paid && <p>اشتراک شما فعال شد.</p>}
+      </header>
+      <div className="billing-body">
+        {loading ? <p role="status">{error || 'در حال دریافت سفارش…'}</p> : <>
+          <h2><ReceiptText size={18}/> {finished ? 'جزئیات رسید' : 'خلاصهٔ سفارش'}</h2>
+          <dl>
+            <div><dt>طرح</dt><dd>اشتراک ۳۰ روزه</dd></div>
+            {!finished && <div><dt>امکانات</dt><dd>ساخت نامحدود آگهی و عکس استودیویی</dd></div>}
+            {order && <div><dt>شناسهٔ سفارش</dt><dd className="order-id" dir="ltr">{order}</dd></div>}
+            {paid && <div><dt>معتبر تا</dt><dd>{new Date(item.until * 1000).toLocaleDateString('fa-IR', {dateStyle:'long'})}</dd></div>}
+            <div className="billing-total"><dt>{paid ? 'مبلغ سفارش' : 'مبلغ کل'}</dt><dd>{price} تومان</dd></div>
+          </dl>
+        </>}
+        <small>حالت آزمایشی · از حساب بانکی شما مبلغی کسر نمی‌شود.</small>
+        {error && !loading && <p role="alert">{error}</p>}
+        <div className="billing-actions">
+          {!plan.authenticated ? <a className="button primary" href="#/login?next=checkout">ورود به حساب</a> :
+            !order ? <button className="button primary" disabled={busy} onClick={() => submit()}>ادامهٔ خرید</button> :
+            item?.status === 'pending' ? <>
+              <button className="button primary" disabled={busy} onClick={() => submit('pay')}>تأیید پرداخت آزمایشی</button>
+              <button className="button outline" disabled={busy} onClick={() => submit('cancel')}>انصراف از خرید</button>
+            </> : <a className="button primary" href="#">بازگشت به استودیو</a>}
+        </div>
+      </div>
+    </section>
+  </main>;
 }

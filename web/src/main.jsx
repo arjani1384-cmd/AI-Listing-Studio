@@ -1,4 +1,3 @@
-import Checkout from './checkout';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -520,11 +519,12 @@ function App({ onLogout, accountId, plan, refresh }) {
         <div className="quota-actions">
           <button type="button" autoFocus className="button outline" onClick={() => quotaDialog.current.close()}>متوجه شدم</button>
           {!plan.authenticated ? <a className="button primary" href="#/login">ورود یا ثبت‌نام</a>
-            : plan.demoCheckout ? <button className="button primary" onClick={() => {quotaDialog.current.close(); document.getElementById('checkout').scrollIntoView();}}>مشاهدهٔ اشتراک</button> : plan.purchaseUrl && <a className="button primary" href={plan.purchaseUrl}>تهیهٔ اشتراک</a>}
+            : plan.demoCheckout ? <a href="#/checkout" className="button primary">مشاهدهٔ اشتراک</a> : plan.purchaseUrl && <a className="button primary" href={plan.purchaseUrl}>تهیهٔ اشتراک</a>}
         </div>
       </dialog>
       <div className="panel" role="status">
         {plan.paid ? `اشتراک فعال تا ${new Date(plan.until * 1000).toLocaleDateString('fa-IR')}` : `سهمیهٔ رایگان در ۳۰ روز اخیر: ${plan.remaining.toLocaleString('fa-IR')} از ۳ آگهی باقی مانده`}
+        {plan.demoCheckout && <a className="button outline billing-link" href="#/checkout">{plan.paid ? 'تمدید اشتراک' : 'خرید اشتراک'}</a>}
         {plan.usage?.length > 0 && <details><summary>ریز مصرف سهمیه</summary>
           <ul>{plan.usage.map((entry, i) => <li key={i}>
             {entry.title || 'تولید آگهی'} — {new Date(entry.time * 1000).toLocaleString('fa-IR')}
@@ -534,7 +534,7 @@ function App({ onLogout, accountId, plan, refresh }) {
           <a href="#/register">برای تهیهٔ اشتراک حساب بساز</a> : plan.purchaseUrl ?
           <a href={plan.purchaseUrl}>تهیهٔ اشتراک</a> : 'برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.'}</p>}
       </div>
-      {plan.demoCheckout && <div id="checkout"><Checkout plan={plan} refresh={refresh} /></div>}
+
       {plan.authenticated && plan.guestHistoryCount > 0 && <div className="panel">
         <p>{plan.guestHistoryCount.toLocaleString('fa-IR')} آگهی در تاریخچهٔ مهمان این مرورگر داری.</p>
         <Button className="outline" disabled={importing} onClick={importGuestHistory}>انتقال آگهی‌های مهمان به این حساب</Button>

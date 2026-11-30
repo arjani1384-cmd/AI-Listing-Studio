@@ -293,3 +293,23 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .quota-dialog h2 { margin: 0; font-size: 1.3rem; }
 .quota-dialog p { line-height: 1.85; }
 .quota-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.billing-link { margin-inline-start: 12px; }
+.billing-page { width: min(100% - 32px, 490px); margin: clamp(24px, 7vh, 72px) auto; }
+.billing-page nav a, .billing-body h2 { display: inline-flex; align-items: center; gap: 8px; }
+.billing-page nav { margin-block-end: 16px; }
+.billing-card { overflow: hidden; border-radius: 20px; background: white; border: 1px solid var(--border); box-shadow: 0 12px 38px #233c2410; }
+.billing-head { padding: 26px; text-align: center; background: #edf4ee; color: var(--green); }
+.billing-head.cancelled { background: #f4f1ea; color: #685736; }
+.billing-symbol { display: inline-grid; place-items: center; width: 52px; height: 52px; background: white; border-radius: 50%; }
+.billing-head h1 { font-size: 1.5rem; margin: 10px 0 0; }
+.billing-head p { margin: 4px 0 0; }
+.billing-body { padding: clamp(18px, 4vw, 30px); }
+.billing-body h2 { margin: 0; font-size: 1.05rem; }
+.billing-body dl { margin: 16px 0; }
+.billing-body dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 10px 0; }
+.billing-body dt, .billing-body small { color: var(--muted); }
+.billing-body dd { margin: 0; text-align: end; }
+.billing-body .order-id { font: .84rem monospace; overflow-wrap: anywhere; }
+.billing-total { margin-top: 8px; border-top: 1px dashed var(--border); font-weight: bold; }
+.billing-actions { display: grid; gap: 8px; margin-top: 16px; }

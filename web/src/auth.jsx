@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
+import Checkout from './checkout';
 import { Camera, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 
 export default function Auth({ children }) {
   const [session, setSession] = useState(null);
   const [username, setUsername] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [setup, setSetup] = useState(window.location.hash === '#/register');
+  const [setup, setSetup] = useState(window.location.hash.split('?')[0] === '#/register');
   useEffect(() => {
     const navigate = () => {
-      setSetup(window.location.hash === '#/register');
+      setSetup(window.location.hash.split('?')[0] === '#/register');
       setPassword('');
       setShowPassword(false);
       setError('');
@@ -63,7 +64,7 @@ export default function Auth({ children }) {
       }
       setPassword('');
       setShowPassword(false);
-      window.location.hash = '';
+      window.location.hash = route.endsWith('?next=checkout') ? '/checkout' : '';
       await checkSession();
     } catch {
       setError('اتصال به برنامه برقرار نشد. دوباره تلاش کن.');
@@ -84,7 +85,12 @@ export default function Auth({ children }) {
     }
   }
 
-  if (session && (session.authenticated || !['#/login', '#/register'].includes(route))) return <>
+  if (session?.demoCheckout && (route === '#/checkout' || route.startsWith('#/receipt/'))) {
+    return <Checkout key={route} plan={session} refresh={checkSession}
+      order={route.startsWith('#/receipt/') ? route.slice(10) : ''} />;
+  }
+
+  if (session && (session.authenticated || !['#/login', '#/register'].includes(route.split('?')[0]))) return <>
     {error && <p className="auth-notice error" role="alert">{error}</p>}
     {children(logout, session, checkSession)}
   </>;
@@ -128,7 +134,7 @@ export default function Auth({ children }) {
       </form> : !error && <p role="status">در حال بررسی نشست…</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {session && <p>{setup ? 'قبلاً حساب ساختی؟ ' : 'حساب نداری؟ '}
-        <a href={setup ? '#/login' : '#/register'}>{setup ? 'ورود' : 'ثبت‌نام'}</a>
+        <a href={(setup ? '#/login' : '#/register') + (route.endsWith('?next=checkout') ? '?next=checkout' : '')}>{setup ? 'ورود' : 'ثبت‌نام'}</a>
       </p>}
       {!session && error && <button type="button" className="button outline full" onClick={checkSession}>تلاش دوباره</button>}
     </section>
