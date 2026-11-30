@@ -111,6 +111,21 @@ function Button({ icon: Icon, children, waiting, className = '', ...props }) {
   </button>;
 }
 
+function QuotaCounter({ label, quota, paid }) {
+  return <section className="quota-counter">
+    <h3>{label}</h3>
+    <p role="status">{paid ? 'نامحدود' :
+      `${quota.remaining.toLocaleString('fa-IR')} از ${quota.limit.toLocaleString('fa-IR')} فرصت باقی مانده`}</p>
+    <details>
+      <summary>ریز مصرف {label}</summary>
+      {quota.usage.length > 0 ? <ul>{quota.usage.map((entry, index) => <li key={index}>
+        {entry.title && <>{entry.title} — </>}
+        {new Date(entry.time * 1000).toLocaleString('fa-IR')}
+      </li>)}</ul> : <p>هنوز مصرفی در این بازه ثبت نشده است.</p>}
+    </details>
+  </section>;
+}
+
 function App({ onLogout, accountId, plan, refresh }) {
   const [details, setDetails] = useState(initialDetails);
   const [photoReplaced, setPhotoReplaced] = useState(false);
@@ -382,26 +397,12 @@ function App({ onLogout, accountId, plan, refresh }) {
     }
   }
 
-  const quotaExhausted = !plan.paid && plan.remaining === 0;
-
-  const quotaDialog = useRef(null);
-  useEffect(() => {
-    const dialog = quotaDialog.current;
-    const key = `quota-warning:${accountId}`;
-    if (!quotaExhausted) {
-      dialog.close();
-      try { sessionStorage.removeItem(key); } catch { /* storage is optional */ }
-      return;
-    }
-    try {
-      if (sessionStorage.getItem(key)) return;
-    } catch { /* show the warning even without browser storage */ }
-    dialog.showModal();
-    try { sessionStorage.setItem(key, '1'); } catch { /* storage is optional */ }
-  }, [accountId, quotaExhausted]);
+  const { listing: listingQuota, studio: studioQuota } = plan.quotas;
+  const listingExhausted = !plan.paid && listingQuota.remaining === 0;
+  const studioExhausted = !plan.paid && studioQuota.remaining === 0;
 
   async function generate(kind) {
-    if (!image || busy || quotaExhausted) return;
+    if (!image || busy || (kind === 'studio' ? studioExhausted : listingExhausted)) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(kind);
@@ -426,7 +427,6 @@ function App({ onLogout, accountId, plan, refresh }) {
           });
         }
       } else {
-        void refresh();
         const { photo_mismatch: mismatch, ...result } = data;
         if (mismatch === true) setPhotoWarning({ image, details, result });
         else storeListing(result);
@@ -437,6 +437,7 @@ function App({ onLogout, accountId, plan, refresh }) {
         setError(current => ({ ...current, [panel]: message }));
       }
     } finally {
+      if (!controller.signal.aborted) await refresh();
       if (request.current === controller) {
         setBusy('');
         request.current = null;
@@ -512,28 +513,19 @@ function App({ onLogout, accountId, plan, refresh }) {
       </div>
     </header>
     <main>
-      <dialog ref={quotaDialog} className="quota-dialog" aria-labelledby="quota-title" aria-describedby="quota-note">
-        <h2 id="quota-title">سهمیهٔ رایگان این ماه تموم شد</h2>
-        <p id="quota-note">هر ۳ فرصت تولید آگهی در ۳۰ روز اخیر رو استفاده کردی. برای ساخت آگهی یا عکس استودیویی جدید، اشتراک تهیه کن.</p>
-        {plan.authenticated && !plan.demoCheckout && !plan.purchaseUrl && <p>برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.</p>}
-        <div className="quota-actions">
-          <button type="button" autoFocus className="button outline" onClick={() => quotaDialog.current.close()}>متوجه شدم</button>
-          {!plan.authenticated ? <a className="button primary" href="#/login">ورود یا ثبت‌نام</a>
-            : plan.demoCheckout ? <a href="#/checkout" className="button primary">مشاهدهٔ اشتراک</a> : plan.purchaseUrl && <a className="button primary" href={plan.purchaseUrl}>تهیهٔ اشتراک</a>}
+      <section className="panel" aria-labelledby="quota-title">
+        <h2 id="quota-title">سهمیهٔ تولید در ۳۰ روز اخیر</h2>
+        {plan.paid && <p>اشتراک فعال تا {new Date(plan.until * 1000).toLocaleDateString('fa-IR')}</p>}
+        <p>هر تولید موفق، حتی تولید دوباره، از سهمیهٔ همان قابلیت کم می‌شود.</p>
+        <div className="quota-grid">
+          <QuotaCounter label="متن آگهی" quota={listingQuota} paid={plan.paid} />
+          <QuotaCounter label="تصویر استودیویی" quota={studioQuota} paid={plan.paid} />
         </div>
-      </dialog>
-      <div className="panel" role="status">
-        {plan.paid ? `اشتراک فعال تا ${new Date(plan.until * 1000).toLocaleDateString('fa-IR')}` : `سهمیهٔ رایگان در ۳۰ روز اخیر: ${plan.remaining.toLocaleString('fa-IR')} از ۳ آگهی باقی مانده`}
         {plan.demoCheckout && <a className="button outline billing-link" href="#/checkout">{plan.paid ? 'تمدید اشتراک' : 'خرید اشتراک'}</a>}
-        {plan.usage?.length > 0 && <details><summary>ریز مصرف سهمیه</summary>
-          <ul>{plan.usage.map((entry, i) => <li key={i}>
-            {entry.title || 'تولید آگهی'} — {new Date(entry.time * 1000).toLocaleString('fa-IR')}
-          </li>)}</ul>
-        </details>}
-        {!plan.demoCheckout && !plan.paid && plan.remaining === 0 && <p>{!plan.authenticated ?
+        {!plan.demoCheckout && (listingExhausted || studioExhausted) && <p>{!plan.authenticated ?
           <a href="#/register">برای تهیهٔ اشتراک حساب بساز</a> : plan.purchaseUrl ?
           <a href={plan.purchaseUrl}>تهیهٔ اشتراک</a> : 'برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.'}</p>}
-      </div>
+      </section>
 
       {plan.authenticated && plan.guestHistoryCount > 0 && <div className="panel">
         <p>{plan.guestHistoryCount.toLocaleString('fa-IR')} آگهی در تاریخچهٔ مهمان این مرورگر داری.</p>
@@ -586,7 +578,7 @@ function App({ onLogout, accountId, plan, refresh }) {
               {studioUrl && <figure><img src={studioUrl} alt="تصویر استودیویی محصول" /><figcaption>تصویر استودیویی</figcaption></figure>}
             </div>
             <div className="photo-actions">
-              <Button icon={Sparkles} className="soft" disabled={quotaExhausted || !!busy} waiting={busy === 'studio'}
+              <Button icon={Sparkles} className="soft" disabled={studioExhausted || !!busy} waiting={busy === 'studio'}
                 onClick={() => generate('studio')}>{studio ? 'ساخت دوباره' : 'ساخت تصویر استودیویی'}</Button>
               {studio && <Button icon={ArrowDownToLine} className="outline"
                 onClick={() => download(studio, 'studio.png')}>دانلود PNG</Button>}
@@ -656,7 +648,7 @@ function App({ onLogout, accountId, plan, refresh }) {
                 </div>
               </div>
             </div>}
-            <button type="submit" className="button primary full" disabled={quotaExhausted || !!busy || historyLoading || !status.ready || !!pendingListing}>
+            <button type="submit" className="button primary full" disabled={listingExhausted || !!busy || historyLoading || !status.ready || !!pendingListing}>
               {busy === 'listing' ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={18} />}
               {busy === 'listing' ? 'در حال ساخت آگهی' : listing ? 'تولید دوباره و جایگزینی متن' : 'تولید آگهی'}
             </button>

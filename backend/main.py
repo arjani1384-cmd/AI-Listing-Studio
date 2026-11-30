@@ -67,14 +67,13 @@ async def validate_image(image: Annotated[UploadFile, File()]):
 
 @app.post("/api/studio", dependencies=protected)
 async def studio(request: Request, image: Annotated[UploadFile, File()]):
-    plan = plans.allowance(request.state.guest, request.state.account)
-    if not plan["paid"] and plan["remaining"] == 0:
-        raise HTTPException(403, "سهمیهٔ رایگان تمام شده. برای ساخت تصویر استودیویی اشتراک تهیه کن.")
     data = await image_bytes(image)
 
     def generate():
+        reservation = plans.reserve(request.state.guest, request.state.account, "studio")
+        result = None
         try:
-            return studio_png(decode(data))
+            result = studio_png(decode(data))
         except ImageInputError as exc:
             raise HTTPException(422, str(exc)) from None
         except Exception:  # noqa: BLE001 - translate optional model/runtime failures
@@ -82,6 +81,9 @@ async def studio(request: Request, image: Annotated[UploadFile, File()]):
                 503,
                 "پردازش تصویر انجام نشد. در اجرای اول اتصال دانلود مدل را بررسی کن و دوباره تلاش کن.",
             ) from None
+        finally:
+            plans.finish(reservation, result is not None)
+        return result
 
     result = await run_in_threadpool(generate)
     return Response(result, media_type="image/png", headers={"Cache-Control": "no-store"})
@@ -153,7 +155,7 @@ async def listing(
             ) from None
 
     def metered_generation():
-        reservation = plans.allowance(request.state.guest, request.state.account, reserve=True)
+        reservation = plans.reserve(request.state.guest, request.state.account, "listing")
         result = None
         try:
             result = generate()
