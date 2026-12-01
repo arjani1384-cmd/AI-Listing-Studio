@@ -71,17 +71,18 @@ def limit_attempts():
         attempts.append(now)
 
 
-async def require_session(request: Request):
+def session_account(request: Request) -> int | None:
     token = request.cookies.get(COOKIE_NAME, "")
     with sessions_lock:
         expires, account_id = sessions.get(token, (0, 0))
-    guest = plans.guest_id(request)
-    request.state.guest = guest
-    request.state.account = account_id if expires > monotonic() else None
-    if expires <= monotonic() and guest:
-        account_id = -guest
-    elif expires <= monotonic():
-        raise HTTPException(401, "ابتدا وارد برنامه شوید.")
+    return account_id if expires > monotonic() else None
+
+
+async def require_session(request: Request):
+    account_id = session_account(request)
+    if account_id is None:
+        raise HTTPException(401, "ابتدا وارد حساب شو.")
+    request.state.account = account_id
     history_partition.set(0 if account_id == 1 else account_id)
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         require_same_origin(request)
@@ -106,9 +107,7 @@ def guest_history_count(guest):
 
 @router.post("/import-guest-history", dependencies=[Depends(require_session)])
 def import_guest_history(request: Request):
-    if not request.state.account:
-        raise HTTPException(401, "ابتدا وارد حساب شو.")
-    guest = request.state.guest
+    guest = plans.guest_id(request)
     if not guest or not history_path(-guest).is_file():
         return {"moved": 0}
     with history_db() as db:
@@ -130,15 +129,15 @@ def import_guest_history(request: Request):
 @router.get("/session")
 def session_status(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    with sessions_lock:
-        expires, account_id = sessions.get(request.cookies.get(COOKIE_NAME, ""), (0, 0))
-    authenticated = expires > monotonic()
-    guest = plans.guest_id(request, response)
+    account_id = session_account(request)
+    if account_id is None:
+        return {"authenticated": False}
+    guest = plans.guest_id(request)
     return {
-        "authenticated": authenticated,
-        "guestHistoryCount": guest_history_count(guest) if authenticated else 0,
-        "accountId": account_id if authenticated else -guest,
-        **plans.allowance(guest, account_id if authenticated else None),
+        "authenticated": True,
+        "guestHistoryCount": guest_history_count(guest) if guest is not None else 0,
+        "accountId": account_id,
+        **plans.allowance(account_id),
     }
 
 
@@ -179,13 +178,6 @@ def login(body: Login, request: Request):
 
 
 def start_session(request: Request, account_id: int):
-    guest = plans.guest_id(request)
-    if guest:
-        with history_db(registry=True) as db:
-            db.execute(
-                "UPDATE generations SET account=? WHERE guest=? AND account IS NULL",
-                (account_id, guest),
-            )
     token = secrets.token_urlsafe(32)
     with sessions_lock:
         now = monotonic()

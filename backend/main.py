@@ -70,7 +70,7 @@ async def studio(request: Request, image: Annotated[UploadFile, File()]):
     data = await image_bytes(image)
 
     def generate():
-        reservation = plans.reserve(request.state.guest, request.state.account, "studio")
+        reservation = plans.reserve(request.state.account, "studio")
         result = None
         try:
             result = studio_png(decode(data))
@@ -155,7 +155,7 @@ async def listing(
             ) from None
 
     def metered_generation():
-        reservation = plans.reserve(request.state.guest, request.state.account, "listing")
+        reservation = plans.reserve(request.state.account, "listing")
         result = None
         try:
             result = generate()

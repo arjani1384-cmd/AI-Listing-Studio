@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend import auth, images, listings, main, plans
-from backend.history import history_db
+from backend.history import history_db, history_partition
 
 CLIENT = TestClient(main.app)
 DETAILS = {"category": "هدفون", "model": "مدل الف", "condition": "used"}
@@ -263,11 +263,30 @@ def test_local_provider_analyzes_photo_without_market_price(monkeypatch):
     assert result["photo_mismatch"] is True
 
 
-def test_login_protects_history_and_logout_revokes_session():
-    with TestClient(main.app) as visitor:
+def test_studio_requires_a_valid_account_session(monkeypatch):
+    monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "1")
+    with history_db(registry=True) as db:
+        plans.tables(db)
+        db.execute(
+            "INSERT INTO guests VALUES (1, ?)", (hashlib.sha256(b"legacy-guest").hexdigest(),)
+        )
+    with TestClient(main.app, cookies={plans.COOKIE: "legacy-guest"}) as visitor:
+        session = visitor.get("/api/auth/session")
+        assert session.json() == {"authenticated": False}
+        assert "set-cookie" not in session.headers
+        for kind in ("listing", "studio"):
+            assert generate_for(visitor, kind).status_code == 401
+        assert (
+            visitor.post(
+                "/api/images/validate", files={"image": ("sample.jpg", SAMPLE.read_bytes())}
+            ).status_code
+            == 401
+        )
+        assert visitor.get("/api/status").status_code == 401
         assert visitor.get("/api/history").status_code == 401
+        assert visitor.post("/api/history", json=[]).status_code == 401
+        assert visitor.post("/api/demo-orders").status_code == 401
         assert visitor.post("/api/auth/register", json=CREDENTIALS).status_code == 409
-        assert visitor.post("/api/listings").status_code == 401
         assert (
             visitor.post(
                 "/api/auth/login", json={**CREDENTIALS, "password": "wrong-password"}
@@ -280,8 +299,8 @@ def test_login_protects_history_and_logout_revokes_session():
         assert visitor.get("/api/auth/session").json()["authenticated"] is True
         assert visitor.get("/api/status").status_code == 200
         assert visitor.post("/api/auth/logout").status_code == 204
-        assert visitor.get("/api/auth/session").json()["accountId"] < 0
-        assert visitor.get("/api/history").json() == []
+        assert visitor.get("/api/auth/session").json() == {"authenticated": False}
+        assert visitor.get("/api/history").status_code == 401
 
 
 def test_other_account_has_separate_history():
@@ -361,38 +380,42 @@ def test_failed_generation_does_not_consume_quota(monkeypatch):
     }
 
 
-def test_legacy_generation_records_count_as_listing_usage(monkeypatch, tmp_path):
-    monkeypatch.setenv("LISTING_HISTORY_DB", str(tmp_path / "legacy.sqlite3"))
+def test_legacy_account_generation_records_count_as_listing_usage():
     now = plans.time.time()
     with history_db(registry=True) as db:
-        db.execute("CREATE TABLE guests (id INTEGER PRIMARY KEY, digest TEXT UNIQUE)")
-        db.execute("INSERT INTO guests VALUES (1, ?)", (hashlib.sha256(b"legacy").hexdigest(),))
         db.execute("""CREATE TABLE generations
                    (id TEXT PRIMARY KEY, guest INTEGER, account INTEGER, created REAL, pending INTEGER)""")
         db.executemany(
-            "INSERT INTO generations VALUES (?,1,NULL,?,0)",
-            [("current", now - 60), ("old", now - plans.MONTH - 60)],
+            "INSERT INTO generations VALUES (?,1,?,?,0)",
+            [
+                ("current", 1, now - 60),
+                ("old", 1, now - plans.MONTH - 60),
+                ("guest", None, now - 60),
+            ],
         )
         db.execute("CREATE TABLE generation_titles (id TEXT PRIMARY KEY, title TEXT)")
         db.execute("INSERT INTO generation_titles VALUES ('current', 'Previous listing')")
 
-    with TestClient(main.app, cookies={plans.COOKIE: "legacy"}) as guest:
-        quotas = guest.get("/api/auth/session").json()["quotas"]
-        assert quotas["listing"]["remaining"] == 2
-        assert quotas["listing"]["usage"] == [{"time": now - 60, "title": "Previous listing"}]
-        assert quotas["studio"] == {"limit": 3, "remaining": 3, "usage": []}
+    quotas = CLIENT.get("/api/auth/session").json()["quotas"]
+    assert quotas["listing"]["remaining"] == 2
+    assert quotas["listing"]["usage"] == [{"time": now - 60, "title": "Previous listing"}]
+    assert quotas["studio"] == {"limit": 3, "remaining": 3, "usage": []}
 
 
-def test_guest_allowances_survive_registration_until_subscription(monkeypatch):
+def test_account_allowances_persist_across_browsers_and_logins_until_subscription(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "demo")
     monkeypatch.setattr(main, "studio_png", lambda _: b"png")
-    with TestClient(main.app) as guest:
-        assert remaining_quotas(guest) == {"listing": 3, "studio": 3}
+    with TestClient(main.app) as first_browser:
+        buyer = {**CREDENTIALS, "username": "buyer"}
+        assert first_browser.post("/api/auth/register", json=buyer).status_code == 204
+        assert remaining_quotas(first_browser) == {"listing": 3, "studio": 3}
         for kind in ("listing", "studio"):
             for _ in range(3):
-                assert generate_for(guest, kind).status_code == 200
-        buyer = {**CREDENTIALS, "username": "buyer"}
-        assert guest.post("/api/auth/register", json=buyer).status_code == 204
+                assert generate_for(first_browser, kind).status_code == 200
+            assert generate_for(first_browser, kind).status_code == 403
+        assert first_browser.post("/api/auth/logout").status_code == 204
+        assert first_browser.post("/api/auth/login", json=buyer).status_code == 204
+        assert remaining_quotas(first_browser) == {"listing": 0, "studio": 0}
 
     with TestClient(main.app) as buyer_browser:
         assert buyer_browser.post("/api/auth/login", json=buyer).status_code == 204
@@ -452,22 +475,54 @@ def test_concurrent_generations_cannot_exceed_either_quota(monkeypatch):
     assert remaining_quotas(CLIENT) == {"listing": 0, "studio": 0}
 
 
-def test_existing_guest_history_can_move_to_account_without_new_generation():
+def test_existing_guest_history_requires_login_and_matching_guest_cookie():
+    guest_id = 1
+    item = {
+        "id": "cb0ea4b8-2025-4476-b9cc-ccc17baab134",
+        "createdAt": 1,
+        "title": "guest",
+        "description": "saved listing",
+        "featureText": "",
+        "hasImage": True,
+    }
+    photo = SAMPLE.read_bytes()
+    with history_db(registry=True) as db:
+        plans.tables(db)
+        db.execute(
+            "INSERT INTO guests VALUES (?, ?)",
+            (guest_id, hashlib.sha256(b"legacy-guest").hexdigest()),
+        )
+        db.executemany(
+            "INSERT INTO generations (id, guest, created, pending, kind) VALUES (?, ?, ?, 0, ?)",
+            [(kind, guest_id, plans.time.time(), kind) for kind in ("listing", "studio")],
+        )
+    token = history_partition.set(-guest_id)
+    try:
+        with history_db() as db:
+            db.execute(
+                "INSERT INTO listing_history VALUES (?, ?, ?)",
+                (item["id"], item["createdAt"], json.dumps(item)),
+            )
+            db.execute(
+                "INSERT INTO listing_photos VALUES (?, 'original', ?, 'image/jpeg')",
+                (item["id"], photo),
+            )
+    finally:
+        history_partition.reset(token)
+
     with TestClient(main.app) as browser:
-        browser.get("/api/auth/session")
-        item = {
-            "id": "cb0ea4b8-2025-4476-b9cc-ccc17baab134",
-            "createdAt": 1,
-            "title": "guest",
-            "description": "saved listing",
-            "featureText": "",
-        }
-        assert browser.post("/api/history", json=[item]).status_code == 204
+        assert browser.post("/api/auth/login", json=CREDENTIALS).status_code == 204
+        assert browser.get("/api/auth/session").json()["guestHistoryCount"] == 0
+        assert browser.post("/api/auth/import-guest-history").json()["moved"] == 0
+
+    with TestClient(main.app, cookies={plans.COOKIE: "legacy-guest"}) as browser:
+        assert browser.post("/api/auth/import-guest-history").status_code == 401
         assert browser.post("/api/auth/login", json=CREDENTIALS).status_code == 204
         assert browser.get("/api/auth/session").json()["guestHistoryCount"] == 1
         assert browser.post("/api/auth/import-guest-history").json()["moved"] == 1
         assert browser.post("/api/auth/import-guest-history").json()["moved"] == 0
         assert browser.get("/api/history").json()[0]["id"] == item["id"]
+        assert browser.get(f"/api/history/{item['id']}/photos/original").content == photo
         assert remaining_quotas(browser) == {"listing": 3, "studio": 3}
 
 
