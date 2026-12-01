@@ -282,8 +282,9 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .auth-password .button { padding-inline: 12px; }
 
 .quota-bar { margin-block-start: 16px; padding: 12px 16px; }
-.quota-row { display: flex; align-items: center; gap: 16px; }
-.quota-counter { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; }
+.quota-row { display: flex; align-items: flex-start; gap: 16px; }
+.quota-counter { flex: 1; min-width: 0; }
+.quota-overview { display: flex; align-items: center; gap: 9px; }
 .quota-counter + .quota-counter { border-inline-start: 1px solid var(--border); padding-inline-start: 16px; }
 .quota-icon { width: 34px; height: 34px; border-radius: 9px; }
 .quota-reading { min-width: 0; }
@@ -296,9 +297,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .quota-markers [data-available="true"] { border-color: var(--green); background: var(--green); }
 .quota-purchase { flex: none; min-height: 36px; padding-block: 4px; }
 .quota-footer {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
   gap: 0 12px;
   margin-block-start: 8px;
   padding-block-start: 7px;
@@ -306,14 +306,11 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
   color: var(--muted);
   font-size: .78rem;
 }
-.quota-details { grid-column: 2; }
-.quota-details[open] { grid-column: 1 / -1; grid-row: 1; }
-.quota-footer:has(.quota-details[open]) > p { grid-row: 1; grid-column: 1; }
-.quota-details summary { width: max-content; margin-inline-start: auto; color: var(--green); }
-.quota-details-body { margin-block-start: 9px; overflow-wrap: anywhere; }
-.quota-usage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin-block: 8px; }
-.quota-usage h3 { color: var(--ink); font-size: .83rem; }
-.quota-usage ul { padding-inline-start: 18px; margin-block: 3px 0; }
+.quota-details { margin-block-start: 3px; margin-inline-start: 43px; color: var(--muted); font-size: .78rem; }
+.quota-details summary { width: fit-content; color: var(--green); }
+.quota-details-body { margin-block-start: 5px; overflow-wrap: anywhere; }
+.quota-details-body ul { padding-inline-start: 18px; margin-block: 0; }
+.quota-details-body > p:last-child { margin-block-start: 5px; }
 @media (max-width: 670px) {
   .quota-row { display: grid; gap: 8px; }
   .quota-counter + .quota-counter { border: 0; padding: 0; }

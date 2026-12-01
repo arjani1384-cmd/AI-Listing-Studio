@@ -114,29 +114,31 @@ function Button({ icon: Icon, children, waiting, className = '', ...props }) {
 function QuotaCounter({ icon: Icon, label, quota, paid }) {
   const exhausted = !paid && quota.remaining === 0;
   return <section className="quota-counter">
-    <span className="icon-chip quota-icon" aria-hidden="true"><Icon size={17} /></span>
-    <div className="quota-reading">
-      <div className="quota-label">
-        <h3>{label}</h3>
-        {exhausted && <span className="quota-empty">سهمیه تمام شد</span>}
+    <div className="quota-overview">
+      <span className="icon-chip quota-icon" aria-hidden="true"><Icon size={17} /></span>
+      <div className="quota-reading">
+        <div className="quota-label">
+          <h3>{label}</h3>
+          {exhausted && <span className="quota-empty">سهمیه تمام شد</span>}
+        </div>
+        <p role="status">{paid ? 'نامحدود' :
+          `${quota.remaining.toLocaleString('fa-IR')} از ${quota.limit.toLocaleString('fa-IR')} باقی‌مانده`}</p>
       </div>
-      <p role="status">{paid ? 'نامحدود' :
-        `${quota.remaining.toLocaleString('fa-IR')} از ${quota.limit.toLocaleString('fa-IR')} باقی‌مانده`}</p>
+      <span className="quota-markers" aria-hidden="true">
+        {Array.from({ length: quota.limit }, (_, index) =>
+          <span key={index} data-available={paid || index < quota.remaining} />)}
+      </span>
     </div>
-    <span className="quota-markers" aria-hidden="true">
-      {Array.from({ length: quota.limit }, (_, index) =>
-        <span key={index} data-available={paid || index < quota.remaining} />)}
-    </span>
-  </section>;
-}
-
-function QuotaUsage({ label, usage }) {
-  return <section>
-    <h3>{label}</h3>
-    {usage.length > 0 ? <ul>{usage.map((entry, index) => <li key={index}>
-      {entry.title && <>{entry.title} — </>}
-      {new Date(entry.time * 1000).toLocaleString('fa-IR')}
-    </li>)}</ul> : <p>هنوز مصرفی در این بازه ثبت نشده است.</p>}
+    <details className="quota-details">
+      <summary>ریز مصرف {label}</summary>
+      <div className="quota-details-body">
+        {quota.usage.length > 0 ? <ul>{quota.usage.map((entry, index) => <li key={index}>
+          {entry.title && <>{entry.title} — </>}
+          {new Date(entry.time * 1000).toLocaleString('fa-IR')}
+        </li>)}</ul> : <p>هنوز مصرفی ثبت نشده</p>}
+        <p>هر تولید موفق، حتی تولید دوباره، از سهمیهٔ همان قابلیت کم می‌شود.</p>
+      </div>
+    </details>
   </section>;
 }
 
@@ -541,18 +543,8 @@ function App({ onLogout, accountId, plan, refresh }) {
         <div className="quota-footer">
           <p>{plan.paid ?
             `اشتراک فعال تا ${new Date(plan.until * 1000).toLocaleDateString('fa-IR')}` : 'بازهٔ متحرک ۳۰روزه'}</p>
-          <details className="quota-details">
-            <summary>ریز مصرف</summary>
-            <div className="quota-details-body">
-              <p>هر تولید موفق، حتی تولید دوباره، از سهمیهٔ همان قابلیت کم می‌شود.</p>
-              <div className="quota-usage">
-                <QuotaUsage label="متن آگهی" usage={listingQuota.usage} />
-                <QuotaUsage label="تصویر استودیویی" usage={studioQuota.usage} />
-              </div>
-              {!plan.demoCheckout && plan.authenticated && !plan.purchaseUrl &&
-                (listingExhausted || studioExhausted) && <p>برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.</p>}
-            </div>
-          </details>
+          {!plan.demoCheckout && plan.authenticated && !plan.purchaseUrl &&
+            (listingExhausted || studioExhausted) && <p>برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.</p>}
         </div>
       </section>
 
