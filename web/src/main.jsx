@@ -142,11 +142,38 @@ function QuotaCounter({ icon: Icon, label, quota, paid }) {
   </section>;
 }
 
+function QuotaExhaustionDialog({ notice, subscriptionUrl, onDismiss }) {
+  const dialog = useRef(null);
+  const [showContact, setShowContact] = useState(false);
+  useEffect(() => { dialog.current.showModal(); }, []);
+
+  const listing = notice.kind === 'listing';
+  const label = listing ? 'متن آگهی' : 'تصویر استودیویی';
+  const otherLabel = listing ? 'ساخت تصویر استودیویی' : 'تولید متن آگهی';
+  return <dialog ref={dialog} className="panel quota-dialog" aria-labelledby="quota-dialog-title"
+    aria-describedby="quota-dialog-message" onClose={onDismiss}>
+    <h2 id="quota-dialog-title">سهمیهٔ رایگان {label} تمام شد</h2>
+    <p id="quota-dialog-message">
+      {notice.otherRemaining > 0
+        ? `برای ${otherLabel} هنوز ${notice.otherRemaining.toLocaleString('fa-IR')} فرصت داری.`
+        : 'با اشتراک فعال می‌تونی به تولید ادامه بدی.'}
+    </p>
+    {showContact && <p role="status">برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.</p>}
+    <div className="quota-dialog-actions">
+      {subscriptionUrl
+        ? <a className="button primary" href={subscriptionUrl} onClick={() => dialog.current.close()}>مشاهدهٔ اشتراک</a>
+        : <Button className="primary" onClick={() => setShowContact(true)}>مشاهدهٔ اشتراک</Button>}
+      <Button className="outline" autoFocus onClick={() => dialog.current.close()}>متوجه شدم</Button>
+    </div>
+  </dialog>;
+}
+
 function App({ onLogout, accountId, plan, refresh }) {
   const [details, setDetails] = useState(initialDetails);
   const [photoReplaced, setPhotoReplaced] = useState(false);
   const [image, setImage] = useState(null);
   const [studio, setStudio] = useState(null);
+  const [quotaNotice, setQuotaNotice] = useState(null);
   const [history, setHistory] = useState([]);
   const [historyLimit, setHistoryLimit] = useState(HISTORY_PAGE_SIZE);
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -447,6 +474,8 @@ function App({ onLogout, accountId, plan, refresh }) {
         if (mismatch === true) setPhotoWarning({ image, details, result });
         else storeListing(result);
       }
+      const otherRemaining = response.headers.get('X-Other-Quota-Remaining');
+      if (otherRemaining !== null) setQuotaNotice({ kind, otherRemaining: Number(otherRemaining) });
     } catch (failure) {
       if (!controller.signal.aborted) {
         const message = failure instanceof TypeError ? 'ارتباط با برنامه برقرار نشد.' : failure.message;
@@ -528,6 +557,9 @@ function App({ onLogout, accountId, plan, refresh }) {
       </div>
     </header>
     <main>
+      {quotaNotice && <QuotaExhaustionDialog notice={quotaNotice}
+        subscriptionUrl={plan.demoCheckout ? '#/checkout' : plan.purchaseUrl}
+        onDismiss={() => setQuotaNotice(null)} />}
       <section className="panel quota-bar" aria-label="سهمیهٔ تولید">
         <div className="quota-row">
           <QuotaCounter icon={FileText} label="متن آگهی" quota={listingQuota} paid={plan.paid} />

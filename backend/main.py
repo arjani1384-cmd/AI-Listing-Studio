@@ -25,6 +25,7 @@ app = FastAPI(title="AI Listing Studio")
 app.include_router(auth_router)
 app.include_router(checkout.router)
 protected = [Depends(require_session)]
+OTHER_QUOTA_REMAINING = "X-Other-Quota-Remaining"
 app.include_router(history_router, dependencies=protected)
 
 
@@ -82,16 +83,22 @@ async def studio(request: Request, image: Annotated[UploadFile, File()]):
                 "پردازش تصویر انجام نشد. در اجرای اول اتصال دانلود مدل را بررسی کن و دوباره تلاش کن.",
             ) from None
         finally:
-            plans.finish(reservation, result is not None)
-        return result
+            other_remaining = plans.finish(reservation, result is not None)
+        return result, other_remaining
 
-    result = await run_in_threadpool(generate)
-    return Response(result, media_type="image/png", headers={"Cache-Control": "no-store"})
+    result, other_remaining = await run_in_threadpool(generate)
+    headers = {"Cache-Control": "no-store"}
+    if other_remaining is not None:
+        headers[OTHER_QUOTA_REMAINING] = str(other_remaining)
+    return Response(result, media_type="image/png", headers=headers)
 
 
 @app.post("/api/listings", dependencies=protected)
 async def listing(
-    request: Request, image: Annotated[UploadFile, File()], details: Annotated[str, Form()]
+    request: Request,
+    response: Response,
+    image: Annotated[UploadFile, File()],
+    details: Annotated[str, Form()],
 ):
     data = await image_bytes(image)
     try:
@@ -159,11 +166,16 @@ async def listing(
         result = None
         try:
             result = generate()
-            return result
         finally:
-            plans.finish(reservation, result is not None, result.get("title") if result else None)
+            other_remaining = plans.finish(
+                reservation, result is not None, result.get("title") if result else None
+            )
+        return result, other_remaining
 
-    return await run_in_threadpool(metered_generation)
+    result, other_remaining = await run_in_threadpool(metered_generation)
+    if other_remaining is not None:
+        response.headers[OTHER_QUOTA_REMAINING] = str(other_remaining)
+    return result
 
 
 DIST = ROOT / "web" / "dist"
