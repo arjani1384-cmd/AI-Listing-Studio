@@ -7,7 +7,7 @@ export default function Checkout({plan, refresh, order}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
-    if (!order || !plan.authenticated) return;
+    if (!order) return;
     let active = true;
     fetch('/api/demo-orders/' + encodeURIComponent(order)).then(async r => {
       if (!r.ok) throw Error();
@@ -15,7 +15,7 @@ export default function Checkout({plan, refresh, order}) {
       if (active) setItem(data);
     }).catch(() => { if (active) setError('رسید سفارش در دسترس نیست.'); });
     return () => { active = false; };
-  }, [order, plan.authenticated]);
+  }, [order]);
 
   async function submit(decision) {
     setBusy(true);
@@ -34,7 +34,7 @@ export default function Checkout({plan, refresh, order}) {
   const paid = item?.status === 'paid';
   const cancelled = item?.status === 'cancelled';
   const finished = paid || cancelled;
-  const loading = order && !item && plan.authenticated;
+  const loading = order && !item;
   const Icon = paid ? Check : cancelled ? CircleX : CreditCard;
   const title = paid ? 'پرداخت موفق بود' : cancelled ? 'سفارش لغو شد' :
     order ? 'تأیید پرداخت' : plan.paid ? 'تمدید اشتراک استودیو' : 'خرید اشتراک استودیو';
@@ -60,8 +60,7 @@ export default function Checkout({plan, refresh, order}) {
         <small>حالت آزمایشی · از حساب بانکی شما مبلغی کسر نمی‌شود.</small>
         {error && !loading && <p role="alert">{error}</p>}
         <div className="billing-actions">
-          {!plan.authenticated ? <a className="button primary" href="#/login?next=checkout">ورود به حساب</a> :
-            !order ? <button className="button primary" disabled={busy} onClick={() => submit()}>ادامهٔ خرید</button> :
+          {!order ? <button className="button primary" disabled={busy} onClick={() => submit()}>ادامهٔ خرید</button> :
             item?.status === 'pending' ? <>
               <button className="button primary" disabled={busy} onClick={() => submit('pay')}>تأیید پرداخت آزمایشی</button>
               <button className="button outline" disabled={busy} onClick={() => submit('cancel')}>انصراف از خرید</button>

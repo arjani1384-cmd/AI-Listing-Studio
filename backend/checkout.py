@@ -14,8 +14,6 @@ from .history import history_db
 def buyer(request: Request):
     if not plans.demo_checkout():
         raise HTTPException(404)
-    if not request.state.account:
-        raise HTTPException(401, "برای خرید وارد حساب شو.")
     return request.state.account
 
 

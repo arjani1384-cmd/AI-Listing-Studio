@@ -1,9 +1,8 @@
-"""Persistent guest identities, rolling allowances and paid-through dates."""
+"""Account quotas, subscriptions and legacy guest lookup."""
 
 import argparse
 import hashlib
 import os
-import secrets
 import time
 from uuid import uuid4
 
@@ -61,51 +60,35 @@ def has_generation_kind(db):
     return any(column[1] == "kind" for column in db.execute("PRAGMA table_info(generations)"))
 
 
-def guest_id(request, response=None):
-    token = request.cookies.get(COOKIE, "")
+def guest_id(request):
+    token = request.cookies.get(COOKIE)
+    if not token:
+        return None
     with history_db(registry=True) as db:
         tables(db)
         row = db.execute(
             "SELECT id FROM guests WHERE digest=?", (hashlib.sha256(token.encode()).hexdigest(),)
         ).fetchone()
-        if row:
-            return row[0]
-        if response is None:
-            return None
-        token = secrets.token_urlsafe(32)
-        key = db.execute(
-            "INSERT INTO guests(digest) VALUES (?)", (hashlib.sha256(token.encode()).hexdigest(),)
-        ).lastrowid
-        response.set_cookie(
-            COOKIE,
-            token,
-            max_age=365 * 86400,
-            httponly=True,
-            samesite="strict",
-            secure=request.url.scheme == "https",
-        )
-        return key
+        return row[0] if row else None
 
 
-def generation_usage(db, guest, account, now):
+def generation_usage(db, account, now):
     return db.execute(
-        """SELECT g.kind, g.created, g.pending,
-                  CASE WHEN g.account IS NULL OR g.account=? THEN t.title END
+        """SELECT g.kind, g.created, g.pending, t.title
            FROM generations g LEFT JOIN generation_titles t ON t.id=g.id
-           WHERE ((guest=? AND (account IS NULL OR ? IS NULL)) OR account=?)
-             AND created>? AND (pending=0 OR created>?)
+           WHERE g.account=? AND created>? AND (pending=0 OR created>?)
            ORDER BY created DESC""",
-        (account, guest, account, account, now - MONTH, now - RESERVATION_TIMEOUT),
+        (account, now - MONTH, now - RESERVATION_TIMEOUT),
     ).fetchall()
 
 
-def allowance(guest, account):
+def allowance(account):
     with history_db(registry=True) as db:
         tables(db)
         db.execute("BEGIN")
         now = time.time()
         until = active_until(db, account)
-        usage = generation_usage(db, guest, account, now)
+        usage = generation_usage(db, account, now)
         quotas = {}
         for kind in QUOTA_ERRORS:
             entries = [row for row in usage if row[0] == kind]
@@ -128,20 +111,20 @@ def allowance(guest, account):
         }
 
 
-def reserve(guest, account, kind):
+def reserve(account, kind):
     with history_db(registry=True) as db:
         tables(db)
         db.execute("BEGIN IMMEDIATE")
         now = time.time()
         if active_until(db, account) > now:
             return None
-        usage = generation_usage(db, guest, account, now)
+        usage = generation_usage(db, account, now)
         if sum(row[0] == kind for row in usage) >= LIMIT:
             raise HTTPException(403, QUOTA_ERRORS[kind])
         key = uuid4().hex
         db.execute(
-            "INSERT INTO generations (id, guest, account, created, pending, kind) VALUES (?,?,?,?,1,?)",
-            (key, guest, account, now, kind),
+            "INSERT INTO generations (id, account, created, pending, kind) VALUES (?,?,?,1,?)",
+            (key, account, now, kind),
         )
         return key
 

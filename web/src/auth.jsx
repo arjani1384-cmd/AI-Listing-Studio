@@ -1,47 +1,71 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Checkout from './checkout';
 import { Camera, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 
+const receiptRoute = /^#\/receipt\/([a-f0-9]{32})$/;
+
+function purchaseDestination(route) {
+  return route === '#/checkout' || receiptRoute.test(route) ? route : '';
+}
+
 export default function Auth({ children }) {
   const [session, setSession] = useState(null);
-  const [username, setUsername] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [setup, setSetup] = useState(window.location.hash.split('?')[0] === '#/register');
-  useEffect(() => {
-    const navigate = () => {
-      setSetup(window.location.hash.split('?')[0] === '#/register');
-      setPassword('');
-      setShowPassword(false);
-      setError('');
-    };
-    window.addEventListener('hashchange', navigate);
-    return () => window.removeEventListener('hashchange', navigate);
-  }, []);
   const [route, setRoute] = useState(window.location.hash);
-  useEffect(() => {
-    const change = () => setRoute(window.location.hash);
-    window.addEventListener("hashchange", change);
-    return () => window.removeEventListener("hashchange", change);
-  }, []);
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const sessionRequest = useRef(0);
+
+  const [path, query] = route.split('?', 2);
+  const setup = path === '#/register';
+  const authRoute = setup || path === '#/login';
+  const next = new URLSearchParams(query).get('next');
+  const checkout = purchaseDestination(route);
+  const destination = checkout || purchaseDestination(next === 'checkout' ? '#/checkout' : next);
+  const returnQuery = destination ? '?next=' + encodeURIComponent(destination) : '';
+
+  function replaceRoute(hash) {
+    window.history.replaceState(window.history.state, '', hash || window.location.pathname + window.location.search);
+    setRoute(hash);
+  }
+
+  useEffect(() => {
+    if (!session) return;
+    if (!session.authenticated && !authRoute) replaceRoute('#/login' + returnQuery);
+    if (session.authenticated && authRoute) replaceRoute(destination);
+  }, [session, authRoute, returnQuery, destination]);
 
   async function checkSession() {
+    const request = ++sessionRequest.current;
     setError('');
     try {
       const response = await fetch('/api/auth/session', { cache: 'no-store' });
       if (!response.ok) throw new Error();
-      setSession(await response.json());
+      const data = await response.json();
+      if (request === sessionRequest.current) setSession(data);
     } catch {
-      setError('اتصال به برنامه برقرار نشد.');
+      if (request === sessionRequest.current) setError('اتصال به برنامه برقرار نشد.');
     }
   }
 
   useEffect(() => {
+    const navigate = () => {
+      const hash = window.location.hash;
+      setRoute(hash);
+      setPassword('');
+      setShowPassword(false);
+      setError('');
+      if (!['#/login', '#/register'].includes(hash.split('?')[0])) void checkSession();
+    };
     void checkSession();
+    window.addEventListener('hashchange', navigate);
     window.addEventListener('focus', checkSession);
-    return () => window.removeEventListener('focus', checkSession);
+    return () => {
+      window.removeEventListener('hashchange', navigate);
+      window.removeEventListener('focus', checkSession);
+    };
   }, []);
 
   async function submit(event) {
@@ -64,7 +88,6 @@ export default function Auth({ children }) {
       }
       setPassword('');
       setShowPassword(false);
-      window.location.hash = route.endsWith('?next=checkout') ? '/checkout' : '';
       await checkSession();
     } catch {
       setError('اتصال به برنامه برقرار نشد. دوباره تلاش کن.');
@@ -78,26 +101,28 @@ export default function Auth({ children }) {
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' });
       if (!response.ok) throw new Error();
-      window.location.hash = '';
-      await checkSession();
+      sessionRequest.current += 1;
+      setSession({ authenticated: false });
+      replaceRoute('#/login');
     } catch {
       setError('خروج انجام نشد. دوباره تلاش کن.');
     }
   }
 
-  if (session?.demoCheckout && (route === '#/checkout' || route.startsWith('#/receipt/'))) {
-    return <Checkout key={route} plan={session} refresh={checkSession}
-      order={route.startsWith('#/receipt/') ? route.slice(10) : ''} />;
+  if (session?.authenticated) {
+    if (authRoute) return null;
+    if (session.demoCheckout && checkout) {
+      return <Checkout key={route} plan={session} refresh={checkSession}
+        order={receiptRoute.exec(route)?.[1] || ''} />;
+    }
+    return <>
+      {error && <p className="auth-notice error" role="alert">{error}</p>}
+      {children(logout, session, checkSession)}
+    </>;
   }
-
-  if (session && (session.authenticated || !['#/login', '#/register'].includes(route.split('?')[0]))) return <>
-    {error && <p className="auth-notice error" role="alert">{error}</p>}
-    {children(logout, session, checkSession)}
-  </>;
 
   return <main className="auth-page">
     <section className="panel auth-panel" aria-labelledby="auth-title">
-      <a href="#">بازگشت به استودیو</a>
       <div className="brand">
         <span className="brand-icon" aria-hidden="true"><Camera size={23} /></span>
         <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
@@ -134,7 +159,7 @@ export default function Auth({ children }) {
       </form> : !error && <p role="status">در حال بررسی نشست…</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {session && <p>{setup ? 'قبلاً حساب ساختی؟ ' : 'حساب نداری؟ '}
-        <a href={(setup ? '#/login' : '#/register') + (route.endsWith('?next=checkout') ? '?next=checkout' : '')}>{setup ? 'ورود' : 'ثبت‌نام'}</a>
+        <a href={(setup ? '#/login' : '#/register') + returnQuery}>{setup ? 'ورود' : 'ثبت‌نام'}</a>
       </p>}
       {!session && error && <button type="button" className="button outline full" onClick={checkSession}>تلاش دوباره</button>}
     </section>

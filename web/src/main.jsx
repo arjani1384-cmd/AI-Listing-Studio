@@ -520,8 +520,7 @@ function App({ onLogout, accountId, plan, refresh }) {
           <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
         </div>
         <div className="top-actions">
-          {plan.authenticated ? <Button className="plain" onClick={onLogout}>خروج</Button>
-            : <a className="button outline" href="#/login">ورود / ثبت‌نام</a>}
+          <Button className="plain" onClick={onLogout}>خروج</Button>
           <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
           <Button icon={Plus} className="outline" disabled={!draftReady} onClick={reset}>آگهی جدید</Button>
@@ -536,19 +535,18 @@ function App({ onLogout, accountId, plan, refresh }) {
           {plan.demoCheckout && <a className="button outline quota-purchase" href="#/checkout">
             {plan.paid ? 'تمدید اشتراک' : 'خرید اشتراک'}
           </a>}
-          {!plan.demoCheckout && (listingExhausted || studioExhausted) && (!plan.authenticated ?
-            <a className="button outline quota-purchase" href="#/register">خرید اشتراک</a> : plan.purchaseUrl &&
-            <a className="button outline quota-purchase" href={plan.purchaseUrl}>خرید اشتراک</a>)}
+          {!plan.demoCheckout && (listingExhausted || studioExhausted) && plan.purchaseUrl &&
+            <a className="button outline quota-purchase" href={plan.purchaseUrl}>خرید اشتراک</a>}
         </div>
         <div className="quota-footer">
           <p>{plan.paid ?
             `اشتراک فعال تا ${new Date(plan.until * 1000).toLocaleDateString('fa-IR')}` : 'بازهٔ متحرک ۳۰روزه'}</p>
-          {!plan.demoCheckout && plan.authenticated && !plan.purchaseUrl &&
+          {!plan.demoCheckout && !plan.purchaseUrl &&
             (listingExhausted || studioExhausted) && <p>برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.</p>}
         </div>
       </section>
 
-      {plan.authenticated && plan.guestHistoryCount > 0 && <div className="panel">
+      {plan.guestHistoryCount > 0 && <div className="panel">
         <p>{plan.guestHistoryCount.toLocaleString('fa-IR')} آگهی در تاریخچهٔ مهمان این مرورگر داری.</p>
         <Button className="outline" disabled={importing} onClick={importGuestHistory}>انتقال آگهی‌های مهمان به این حساب</Button>
       </div>}
