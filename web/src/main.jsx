@@ -121,13 +121,13 @@ function QuotaCounter({ icon: Icon, label, quota, paid }) {
           <h3>{label}</h3>
           {exhausted && <span className="quota-empty">سهمیه تمام شد</span>}
         </div>
-        <p role="status">{paid ? 'نامحدود' :
+        <p role="status">{paid ? <span className="quota-unlimited">نامحدود</span> :
           `${quota.remaining.toLocaleString('fa-IR')} از ${quota.limit.toLocaleString('fa-IR')} باقی‌مانده`}</p>
       </div>
-      <span className="quota-markers" aria-hidden="true">
+      {!paid && <span className="quota-markers" aria-hidden="true">
         {Array.from({ length: quota.limit }, (_, index) =>
-          <span key={index} data-available={paid || index < quota.remaining} />)}
-      </span>
+          <span key={index} data-available={index < quota.remaining} />)}
+      </span>}
     </div>
     <details className="quota-details">
       <summary>ریز مصرف {label}</summary>
