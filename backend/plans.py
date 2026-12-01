@@ -136,15 +136,21 @@ def finish(key, success, title=None):
         db.execute("BEGIN IMMEDIATE")
         now = time.time()
         if success:
-            updated = db.execute(
+            completed = db.execute(
                 """UPDATE generations SET pending=0, created=?
-                   WHERE id=? AND pending=1 AND created>?""",
+                   WHERE id=? AND pending=1 AND created>? RETURNING account, kind""",
                 (now, key, now - RESERVATION_TIMEOUT),
-            ).rowcount
-            if updated:
+            ).fetchone()
+            if completed:
                 if title is not None:
                     db.execute("INSERT INTO generation_titles VALUES (?,?)", (key, title))
-                return
+                account, kind = completed
+                usage = generation_usage(db, account, now)
+                # Alert on the last completed generation, regardless of reservation order.
+                completed_count = sum(row[0] == kind and not row[2] for row in usage)
+                if completed_count == LIMIT and active_until(db, account) <= now:
+                    return max(0, LIMIT - sum(row[0] != kind for row in usage))
+                return None
         db.execute("DELETE FROM generations WHERE id=? AND pending=1", (key,))
     if success:
         raise HTTPException(503, "زمان پردازش تمام شد. دوباره تلاش کن.")

@@ -281,6 +281,12 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .auth-password input { min-width: 0; flex: 1; }
 .auth-password .button { padding-inline: 12px; }
 
+.quota-dialog { width: min(440px, calc(100% - 32px)); color: var(--ink); }
+.quota-dialog::backdrop { background: #162a20a6; }
+.quota-dialog h2 { font-size: 1.2rem; }
+.quota-dialog p { margin-block-start: 10px; }
+.quota-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 18px; }
+
 .quota-bar { margin-block-start: 16px; padding: 12px 16px; }
 .quota-row { display: flex; align-items: flex-start; gap: 16px; }
 .quota-counter { flex: 1; min-width: 0; }

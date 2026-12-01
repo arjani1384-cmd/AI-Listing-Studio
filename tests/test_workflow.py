@@ -343,13 +343,17 @@ def test_generation_quotas_are_independent(monkeypatch, first, second):
     monkeypatch.setenv("AI_PROVIDER", "demo")
     monkeypatch.setattr(main, "studio_png", lambda _: b"png")
 
-    for _ in range(3):
-        assert generate_for(CLIENT, first).status_code == 200
-    assert generate_for(CLIENT, first).status_code == 403
-    assert remaining_quotas(CLIENT) == {first: 0, second: 3}
-    for _ in range(3):
-        assert generate_for(CLIENT, second).status_code == 200
-    assert generate_for(CLIENT, second).status_code == 403
+    header = main.OTHER_QUOTA_REMAINING
+    for kind, other_remaining in ((first, "3"), (second, "0")):
+        for index in range(3):
+            response = generate_for(CLIENT, kind)
+            assert response.status_code == 200
+            assert response.headers.get(header) == (other_remaining if index == 2 else None)
+        rejected = generate_for(CLIENT, kind)
+        assert rejected.status_code == 403
+        assert header not in rejected.headers
+        if kind == first:
+            assert remaining_quotas(CLIENT) == {first: 0, second: 3}
 
     quotas = CLIENT.get("/api/auth/session").json()["quotas"]
     for quota in quotas.values():
@@ -368,10 +372,14 @@ def test_failed_generation_does_not_consume_quota(monkeypatch):
         raise RuntimeError("model unavailable")
 
     monkeypatch.setattr(main, "studio_png", unavailable)
-    assert generate_for(CLIENT, "studio").status_code == 503
+    studio_failure = generate_for(CLIENT, "studio")
+    assert studio_failure.status_code == 503
+    assert main.OTHER_QUOTA_REMAINING not in studio_failure.headers
     monkeypatch.setenv("AI_PROVIDER", "groq")
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    assert generate_for(CLIENT, "listing").status_code == 503
+    listing_failure = generate_for(CLIENT, "listing")
+    assert listing_failure.status_code == 503
+    assert main.OTHER_QUOTA_REMAINING not in listing_failure.headers
 
     quotas = CLIENT.get("/api/auth/session").json()["quotas"]
     assert quotas == {
@@ -433,7 +441,9 @@ def test_account_allowances_persist_across_browsers_and_logins_until_subscriptio
         assert buyer_browser.get("/api/auth/session").json()["paid"]
         for kind in ("listing", "studio"):
             for _ in range(4):
-                assert generate_for(buyer_browser, kind).status_code == 200
+                response = generate_for(buyer_browser, kind)
+                assert response.status_code == 200
+                assert main.OTHER_QUOTA_REMAINING not in response.headers
         paid_quotas = buyer_browser.get("/api/auth/session").json()["quotas"]
         assert paid_quotas == state["quotas"]
 
