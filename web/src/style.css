@@ -291,6 +291,15 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .quota-label { display: flex; align-items: center; flex-wrap: wrap; column-gap: 7px; }
 .quota-label h3 { font-size: .88rem; }
 .quota-reading p { color: var(--green); font-size: .8rem; }
+.quota-unlimited {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--green);
+  font-size: .75rem;
+  font-weight: 700;
+}
 .quota-empty { padding: 1px 5px; border-radius: 5px; background: #fff1d7; color: #7a4812; font-size: .71rem; }
 .quota-markers { display: flex; flex: none; gap: 4px; margin-inline-start: 4px; }
 .quota-markers span { width: 9px; height: 9px; border-radius: 50%; border: 1px solid #aeb9ac; }
