@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
-from PIL import Image
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
+from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .images import MAX_BYTES, ImageInputError, decode
+from .images import MAX_BYTES, ImageInputError, decode, encode
 from .listings import Seller
 
 router = APIRouter(prefix="/api/history")
@@ -83,6 +83,47 @@ def get_history():
             ORDER BY created_at DESC, rowid DESC
         """).fetchall()
     return [HistoryItem.model_validate_json(row[0]) for row in rows]
+
+
+def normalize_search(text: str | None) -> str:
+    return " ".join(
+        (text or "").casefold().replace("ي", "ی").replace("ك", "ک").replace("\u200c", " ").split()
+    )
+
+
+@router.get("/archive")
+def search_archive(
+    q: str = Query("", max_length=100),
+    group: str = Query("", max_length=40),
+    kind: str = Query("", max_length=40),
+    offset: int = Query(0, ge=0),
+):
+    page_size = 20
+    with history_db() as db:
+        db.create_function("search_text", 1, normalize_search, deterministic=True)
+        rows = db.execute(
+            """SELECT payload FROM listing_history
+               WHERE payload IS NOT NULL
+                 AND (:group = '' OR json_extract(payload, '$.details.categoryGroup') = :group)
+                 AND (:kind = '' OR json_extract(payload, '$.details.categoryType') = :kind)
+                 AND (:q = '' OR instr(search_text(json_extract(payload, '$.title')), :q) > 0
+                      OR instr(search_text(json_extract(payload, '$.details.brand')), :q) > 0
+                      OR instr(search_text(json_extract(payload, '$.details.model')), :q) > 0
+                      OR instr(search_text(json_extract(payload, '$.details.category')), :q) > 0)
+               ORDER BY created_at DESC, rowid DESC
+               LIMIT :limit OFFSET :offset""",
+            {
+                "q": normalize_search(q),
+                "group": group,
+                "kind": kind,
+                "limit": page_size + 1,
+                "offset": offset,
+            },
+        ).fetchall()
+    return {
+        "items": [HistoryItem.model_validate_json(row[0]) for row in rows[:page_size]],
+        "nextOffset": offset + page_size if len(rows) > page_size else None,
+    }
 
 
 @router.post("", status_code=204)
@@ -197,6 +238,25 @@ def get_photo(item_id: UUID, kind: Literal["original", "studio"]):
     if row is None:
         raise HTTPException(404, "History photo not found")
     return Response(row[0], media_type=row[1], headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{item_id}/thumbnail")
+def get_thumbnail(item_id: UUID):
+    with history_db() as db:
+        row = db.execute(
+            """SELECT content FROM listing_photos WHERE id = ?
+               ORDER BY CASE kind WHEN 'studio' THEN 0 ELSE 1 END LIMIT 1""",
+            (str(item_id),),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "History photo not found")
+    try:
+        thumb = ImageOps.fit(decode(row[0]), (96, 96), Image.Resampling.LANCZOS)
+    except ImageInputError:
+        raise HTTPException(404, "History photo unavailable") from None
+    return Response(
+        encode(thumb, "WEBP"), media_type="image/webp", headers={"Cache-Control": "no-store"}
+    )
 
 
 @router.patch("/{item_id}", status_code=204)

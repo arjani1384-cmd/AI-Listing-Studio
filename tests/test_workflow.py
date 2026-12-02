@@ -719,3 +719,72 @@ def test_category_picker_validates_and_persists_hierarchy(monkeypatch):
         upload(details={**picked, "categoryType": "other", "category": "ضبط صدا"}).status_code
         == 200
     )
+
+
+def test_archive_filters_before_pagination_and_keeps_legacy_search():
+    from uuid import uuid4
+
+    path = "/api/history"
+    legacy = {
+        "id": str(uuid4()),
+        "createdAt": 1,
+        "title": "کالای قبلی",
+        "description": "",
+        "featureText": "",
+        "details": {"category": "كيف مدرسه"},
+    }
+    selected = {
+        **legacy,
+        "id": str(uuid4()),
+        "createdAt": 2,
+        "details": {"categoryGroup": "digital", "categoryType": "headphones", "brand": "Soundcore"},
+    }
+    other = [
+        {**legacy, "id": str(uuid4()), "createdAt": index + 3, "details": None}
+        for index in range(20)
+    ]
+    assert CLIENT.post(path, json=[legacy, selected] + other).status_code == 204
+    first = CLIENT.get(path + "/archive").json()
+    assert len(first["items"]) == 20
+    assert first["nextOffset"] == 20
+    assert (
+        CLIENT.get(path + "/archive", params={"offset": 20}).json()["items"][0]["id"]
+        == selected["id"]
+    )
+    matching = CLIENT.get(
+        path + "/archive", params={"q": "soundCORE", "group": "digital", "kind": "headphones"}
+    ).json()
+    assert [item["id"] for item in matching["items"]] == [selected["id"]]
+    assert matching["nextOffset"] is None
+    assert (
+        CLIENT.get(path + "/archive", params={"q": "کیف"}).json()["items"][0]["id"] == legacy["id"]
+    )
+
+
+def test_archive_thumbnail_uses_saved_photo():
+    from uuid import uuid4
+
+    item = {
+        "id": str(uuid4()),
+        "createdAt": 1,
+        "title": "هدفون",
+        "description": "",
+        "featureText": "",
+        "details": DETAILS,
+    }
+    path = f"/api/history/{item['id']}/thumbnail"
+    assert CLIENT.get(path).status_code == 404
+    assert (
+        CLIENT.post(
+            "/api/history/with-photos",
+            data={"record": json.dumps(item)},
+            files={"original": ("photo.jpg", SAMPLE.read_bytes())},
+        ).status_code
+        == 204
+    )
+    response = CLIENT.get(path)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/webp"
+    with Image.open(BytesIO(response.content)) as thumb:
+        assert thumb.size == (96, 96)
+    assert TestClient(main.app).get(path).status_code == 401
