@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 
+import { ArrowLeft, ChevronLeft, FileText, Image, Search, ShieldCheck, Users } from 'lucide-react';
+
 const number = new Intl.NumberFormat('fa-IR');
 const date = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium' });
 const time = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short' });
@@ -37,15 +39,28 @@ function AccountReport({ id }) {
   if (report.error) return <p className="error" role="alert">{report.error}</p>;
   const { username, paid, until, quotas, orders, nextOffset } = report.data;
   return <>
-    <h2><bdi>{username}</bdi></h2>
-    <p>{paid ? 'اشتراک فعال تا ' + date.format(until * 1000) :
-      until ? 'اشتراک منقضی شده در ' + date.format(until * 1000) : 'حساب رایگان'}</p>
+    <header className="admin-identity">
+      <span className="admin-avatar" aria-hidden="true">{username[0].toUpperCase()}</span>
+      <h2><bdi>{username}</bdi><small>حساب شمارهٔ {number.format(id)}</small></h2>
+      <div className="admin-plan">
+        <span className="admin-badge" data-status={paid ? 'paid' : until ? 'cancelled' : 'free'}>
+          {paid ? 'اشتراک فعال' : until ? 'اشتراک منقضی' : 'حساب رایگان'}
+        </span>
+        {Boolean(until) && <small>{paid ? 'معتبر تا ' : 'پایان اعتبار '} {date.format(until * 1000)}</small>}
+      </div>
+    </header>
     <h3>مصرف ثبت‌شده در ۳۰ روز اخیر</h3>
     <div className="admin-quotas">
       {Object.entries({ listing: 'متن آگهی', studio: 'تصویر استودیویی' }).map(([kind, label]) => {
         const { usage } = quotas[kind];
+        const Icon = kind === 'listing' ? FileText : Image;
         return <details key={kind}>
-          <summary>{label} · {number.format(usage.length)} تولید</summary>
+          <summary>
+            <span className="admin-icon"><Icon size={18} aria-hidden="true" /></span>
+            <span>{label}<small>ریز مصرف</small></span>
+            <strong>{number.format(usage.length)}</strong>
+            <ChevronLeft size={16} aria-hidden="true" />
+          </summary>
           {usage.length ? <ul>{usage.map((entry, index) => <li key={index}>
             {entry.title && <><bdi>{entry.title}</bdi> · </>}{time.format(entry.time * 1000)}
           </li>)}</ul> : <p>مصرفی ثبت نشده.</p>}
@@ -56,8 +71,8 @@ function AccountReport({ id }) {
     {orders.length ? <div className="admin-table"><table>
       <thead><tr><th>شناسه</th><th>نوع</th><th>مبلغ</th><th>وضعیت</th><th>اعتبار تا</th></tr></thead>
       <tbody>{orders.map(order => <tr key={order.id}>
-        <td><bdi>{order.id}</bdi></td><td>آزمایشی</td>
-        <td>{number.format(order.amount)} تومان</td><td>{orderStates[order.status] || order.status}</td>
+        <td><code dir="ltr" title={order.id}>{order.id}</code></td><td>آزمایشی</td>
+        <td>{number.format(order.amount)} تومان</td><td><span className="admin-badge" data-status={order.status}>{orderStates[order.status] || order.status}</span></td>
         <td>{order.until ? date.format(order.until * 1000) : '—'}</td>
       </tr>)}</tbody>
     </table></div> : <p>سفارشی ثبت نشده.</p>}
@@ -71,13 +86,17 @@ export default function Admin({ allowed }) {
   const [selected, setSelected] = useState(null);
   const report = useReport(allowed ? '/api/admin/accounts?' + new URLSearchParams({ q: query.trim(), offset }) : null);
   return <main className="admin-page">
-    <a className="button outline" href="#/">بازگشت به استودیو</a>
-    <h1>مدیریت استودیو</h1>
+    <header className="admin-header">
+      <span className="admin-icon"><ShieldCheck size={26} aria-hidden="true" /></span>
+      <h1>مدیریت استودیو</h1>
+      <a className="button outline" href="#/">بازگشت به استودیو <ArrowLeft size={17} aria-hidden="true" /></a>
+    </header>
     {!allowed ? <p role="alert">به این بخش دسترسی نداری.</p> : <div className="admin-grid">
       <section className="panel" aria-labelledby="admin-accounts">
-        <h2 id="admin-accounts">کاربران</h2>
-        <label>جست‌وجوی نام کاربری
-          <input type="search" dir="auto" value={query} maxLength={32} onChange={event => {
+        <h2 id="admin-accounts"><Users size={20} aria-hidden="true" /> کاربران</h2>
+        <label className="admin-search">
+          <Search size={18} aria-hidden="true" />
+          <input type="search" aria-label="جست‌وجوی نام کاربری" placeholder="جست‌وجوی نام کاربری" value={query} maxLength={32} onChange={event => {
             setQuery(event.target.value);
             setOffset(0);
             setSelected(null);
@@ -87,16 +106,20 @@ export default function Admin({ allowed }) {
         {report?.error && <p className="error" role="alert">{report.error}</p>}
         {report?.data && (report.data.accounts.length ? <ul className="admin-accounts">
           {report.data.accounts.map(account => <li key={account.id}>
-            <button type="button" className={'button full ' + (selected === account.id ? 'primary' : 'outline')}
+            <button type="button" className="admin-user"
               aria-pressed={selected === account.id} onClick={() => setSelected(account.id)}>
-              <bdi>{account.username}</bdi>
+              <span className="admin-avatar" aria-hidden="true">{account.username[0].toUpperCase()}</span>
+              <bdi>{account.username}</bdi><ChevronLeft size={16} aria-hidden="true" />
             </button>
           </li>)}
         </ul> : <p>کاربری پیدا نشد.</p>)}
         <Pagination offset={offset} next={report?.data?.nextOffset} onChange={setOffset} />
       </section>
       <section className="panel" aria-label="جزئیات حساب">
-        {selected ? <AccountReport key={selected} id={selected} /> : <p>برای دیدن اشتراک و مصرف، یک حساب انتخاب کن.</p>}
+        {selected ? <AccountReport key={selected} id={selected} /> : <div className="admin-empty">
+          <span className="admin-icon"><Users size={22} aria-hidden="true" /></span>
+          <p>برای دیدن اشتراک و مصرف، یک حساب انتخاب کن.</p>
+        </div>}
       </section>
     </div>}
   </main>;
