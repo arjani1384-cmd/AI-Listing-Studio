@@ -293,12 +293,13 @@ def test_studio_requires_a_valid_account_session(monkeypatch):
             ).status_code
             == 401
         )
-        login = visitor.post("/api/auth/login", json=CREDENTIALS)
+        username = CREDENTIALS["username"].title()
+        login = visitor.post("/api/auth/login", json={**CREDENTIALS, "username": username})
         assert login.status_code == 204
         assert "httponly" in login.headers["set-cookie"].lower()
         session = visitor.get("/api/auth/session").json()
         assert session["authenticated"] is True
-        assert session["username"] == CREDENTIALS["username"]
+        assert session["username"] == username
         assert visitor.get("/api/status").status_code == 200
         assert visitor.post("/api/auth/logout").status_code == 204
         assert visitor.get("/api/auth/session").json() == {"authenticated": False}
