@@ -679,9 +679,10 @@ def test_admin_overview_counts_match_account_filters(monkeypatch):
         result = CLIENT.get(path, params={"status": status}).json()
         assert result["overview"] == {"all": 3, "active": 2, "expiring": 1, "exhausted": 1}
         assert [row["username"] for row in result["accounts"]] == expected
-    assert CLIENT.get(path, params={"status": "active", "q": "soon"}).json()["accounts"][0][
-        "status"
-    ] == "expiring"
+    assert (
+        CLIENT.get(path, params={"status": "active", "q": "soon"}).json()["accounts"][0]["status"]
+        == "expiring"
+    )
     assert CLIENT.get(path, params={"status": "free", "q": "soon"}).json()["accounts"] == []
     monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "0")
     assert CLIENT.get(path, params={"status": "expiring"}).json()["accounts"] == []
