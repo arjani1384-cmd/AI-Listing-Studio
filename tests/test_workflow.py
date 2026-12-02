@@ -573,10 +573,15 @@ def test_avatar_is_private_and_persists_across_login():
 
     with TestClient(main.app) as other:
         assert other.get(path).status_code == 401
-        assert other.put(path, files={"image": ("avatar.jpg", SAMPLE.read_bytes())}).status_code == 401
-        assert other.post(
-            "/api/auth/register", json={**CREDENTIALS, "username": "other-owner"}
-        ).status_code == 204
+        assert (
+            other.put(path, files={"image": ("avatar.jpg", SAMPLE.read_bytes())}).status_code == 401
+        )
+        assert (
+            other.post(
+                "/api/auth/register", json={**CREDENTIALS, "username": "other-owner"}
+            ).status_code
+            == 204
+        )
         assert other.get(path).status_code == 204
 
     assert CLIENT.post("/api/auth/logout").status_code == 204
