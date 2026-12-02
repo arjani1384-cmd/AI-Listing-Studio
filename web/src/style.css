@@ -482,3 +482,5 @@ summary.account-avatar::-webkit-details-marker { display: none; }
   .admin-overview-card { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .admin-overview-card .admin-icon { grid-row: auto; }
 }
+
+.category-wide { grid-column: 1 / -1; }

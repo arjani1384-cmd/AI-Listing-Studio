@@ -207,7 +207,7 @@ def test_history_form_and_photos_round_trip(monkeypatch, tmp_path):
         (saved,) = fresh.get(url).json()
         assert "reference_price_toman" not in saved
         assert "questions" not in saved
-        assert saved["details"] == item["details"]
+        assert saved["details"] == {**item["details"], "categoryGroup": "", "categoryType": ""}
         assert saved["hasImage"] and saved["hasStudio"]
         for kind, content, media in (
             ("original", original, "image/jpeg"),
@@ -686,3 +686,28 @@ def test_admin_overview_counts_match_account_filters(monkeypatch):
     assert CLIENT.get(path, params={"status": "free", "q": "soon"}).json()["accounts"] == []
     monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "0")
     assert CLIENT.get(path, params={"status": "expiring"}).json()["accounts"] == []
+
+
+def test_category_picker_validates_and_persists_hierarchy(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "demo")
+    picked = {**DETAILS, "category": "wrong label", "categoryGroup": "digital", "categoryType": "phone"}
+    assert upload(details={**picked, "categoryGroup": "home"}).status_code == 422
+    assert upload(details={**picked, "categoryType": "other", "category": "123"}).status_code == 422
+    result = upload(details=picked)
+    assert result.status_code == 200
+    assert "گوشی موبایل" in result.json()["title"]
+
+    item = {
+        "id": "be559ac5-e5ac-4e26-aa1a-ec08a9541b47",
+        "createdAt": 1770000000000,
+        "title": result.json()["title"],
+        "description": result.json()["description"],
+        "featureText": "",
+        "details": picked,
+    }
+    assert CLIENT.post("/api/history", json=[item]).status_code == 204
+    saved = CLIENT.get("/api/history").json()[0]["details"]
+    assert saved["categoryGroup"] == "digital"
+    assert saved["categoryType"] == "phone"
+    assert saved["category"] == "گوشی موبایل"
+    assert upload(details={**picked, "categoryType": "other", "category": "ضبط صدا"}).status_code == 200

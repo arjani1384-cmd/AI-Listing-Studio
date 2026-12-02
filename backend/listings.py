@@ -2,10 +2,15 @@
 
 import base64
 import json
+from pathlib import Path
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+CATEGORIES = json.loads(
+    (Path(__file__).resolve().parents[1] / "web/src/categories.json").read_text(encoding="utf-8")
+)
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "qwen/qwen3.8-27b"
@@ -47,11 +52,30 @@ class Seller(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     category: str = Field("", max_length=100)
+    categoryGroup: str = Field("", max_length=40)
+    categoryType: str = Field("", max_length=40)
     brand: str = Field("", max_length=80)
     model: str = Field("", max_length=80)
     condition: Literal["unknown", "new", "like_new", "used", "for_parts"] = "unknown"
     city: str = Field("", max_length=80)
     notes: str = Field("", max_length=1500)
+
+    @model_validator(mode="after")
+    def validate_category_selection(self):
+        if not self.categoryGroup and not self.categoryType:
+            return self
+        group = CATEGORIES.get(self.categoryGroup)
+        if not group or not self.categoryType:
+            raise ValueError("Invalid category group or type")
+        if self.categoryType == "other":
+            if not any(char.isalpha() for char in self.category):
+                raise ValueError("Custom category needs a product name")
+        else:
+            label = group["types"].get(self.categoryType)
+            if not label:
+                raise ValueError("Category type does not belong to group")
+            self.category = label
+        return self
 
 
 class ListingEvidence(BaseModel):

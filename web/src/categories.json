@@ -1,0 +1,32 @@
+{
+  "digital": {"label": "کالای دیجیتال", "types": {
+    "phone": "گوشی موبایل", "tablet": "تبلت", "laptop": "لپ‌تاپ", "desktop": "کامپیوتر رومیزی",
+    "computer-parts": "قطعات و لوازم کامپیوتر", "monitor": "مانیتور", "headphones": "هدفون و هندزفری",
+    "camera": "دوربین", "wearable": "ساعت و مچ‌بند هوشمند", "console": "کنسول بازی"
+  }},
+  "home": {"label": "خانه و آشپزخانه", "types": {
+    "furniture": "مبلمان", "carpet": "فرش و قالیچه", "lighting": "روشنایی",
+    "appliance": "لوازم برقی خانگی", "kitchenware": "ظروف و ابزار آشپزی", "decor": "دکور و تزیینات"
+  }},
+  "fashion": {"label": "پوشاک و اکسسوری", "types": {
+    "clothing": "پوشاک", "shoes": "کفش", "bag": "کیف و کوله‌پشتی", "watch": "ساعت مچی", "jewelry": "زیورآلات"
+  }},
+  "sports": {"label": "ورزش و سفر", "types": {
+    "bike": "دوچرخه", "fitness": "لوازم بدنسازی", "camping": "لوازم کمپینگ",
+    "team-sports": "لوازم ورزش‌های تیمی", "luggage": "چمدان و ساک سفر"
+  }},
+  "culture": {"label": "فرهنگ و سرگرمی", "types": {
+    "book": "کتاب و مجله", "instrument": "ساز و لوازم موسیقی", "board-game": "بازی رومیزی",
+    "collectible": "کالای کلکسیونی", "art": "لوازم هنری"
+  }},
+  "kids": {"label": "کودک و نوزاد", "types": {
+    "toy": "اسباب‌بازی", "stroller": "کالسکه و کریر", "child-seat": "صندلی کودک", "kids-clothing": "لباس کودک"
+  }},
+  "tools": {"label": "ابزار و تجهیزات", "types": {
+    "power-tools": "ابزار برقی", "hand-tools": "ابزار دستی", "garden": "ابزار باغبانی", "office": "تجهیزات اداری"
+  }},
+  "auto": {"label": "خودرو و موتورسیکلت", "types": {
+    "car-parts": "قطعات خودرو", "motorcycle-parts": "قطعات موتورسیکلت", "car-accessories": "لوازم جانبی خودرو"
+  }},
+  "other": {"label": "سایر کالاها", "types": {}}
+}
