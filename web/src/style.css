@@ -424,7 +424,8 @@ summary.account-avatar::-webkit-details-marker { display: none; }
 .admin-accounts { list-style: none; padding: 0; display: grid; gap: 4px; }
 .admin-user { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; background: transparent; color: inherit; border: 1px solid transparent; border-radius: 10px; text-align: start; cursor: pointer; }
 .admin-user:hover, .admin-user[aria-pressed="true"] { background: #edf4ee; border-color: #cadfd0; }
-.admin-user svg { margin-inline-start: auto; color: var(--green); }
+.admin-user bdi { min-width: 0; overflow-wrap: anywhere; }
+.admin-user svg { flex: none; margin-inline-start: auto; color: var(--green); }
 .admin-identity { padding: 14px; border-radius: 12px; background: #f5f8f5; }
 .admin-identity > .admin-avatar { width: 48px; height: 48px; }
 .admin-identity h2 { display: grid; gap: 2px; margin: 0; overflow-wrap: anywhere; min-width: 0; }
