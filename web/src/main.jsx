@@ -624,17 +624,15 @@ function App({ onLogout, accountId, plan, refresh }) {
   return <>
     <header className="topbar">
       <div className="top-inner">
-        <div className="account-brand">
-          <div className="brand">
-            <span className="brand-icon" aria-hidden="true"><Camera size={23} strokeWidth={1.8} /></span>
-            <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
-          </div>
-          <AccountMenu plan={plan} onLogout={onLogout} />
+        <div className="brand">
+          <span className="brand-icon" aria-hidden="true"><Camera size={23} strokeWidth={1.8} /></span>
+          <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
         </div>
-        <div className="top-actions">
+        <div className="top-actions studio-actions">
           <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
           <Button icon={Plus} className="outline" disabled={!draftReady} onClick={reset}>آگهی جدید</Button>
+          <AccountMenu plan={plan} onLogout={onLogout} />
         </div>
       </div>
     </header>

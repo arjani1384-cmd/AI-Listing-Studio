@@ -366,7 +366,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .billing-total { margin-top: 8px; border-top: 1px dashed var(--border); font-weight: bold; }
 .billing-actions { display: grid; gap: 8px; margin-top: 16px; }
 
-.account-brand, .account-identity { display: flex; align-items: center; gap: 12px; }
+.studio-actions { align-items: center; justify-content: flex-end; margin-inline-start: auto; }
+.account-identity { display: flex; align-items: center; gap: 12px; }
 .account-menu { position: relative; }
 .account-avatar {
   display: grid;
@@ -388,7 +389,7 @@ summary.account-avatar::-webkit-details-marker { display: none; }
 .account-popover {
   position: absolute;
   top: calc(100% + 10px);
-  inset-inline-start: 0;
+  inset-inline-end: 0;
   z-index: 3;
   display: grid;
   gap: 12px;
@@ -405,7 +406,3 @@ summary.account-avatar::-webkit-details-marker { display: none; }
 .account-upload input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .account-upload:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
 .account-popover .error { margin: 0; }
-@media (max-width: 480px) {
-  .account-brand { position: relative; }
-  .account-menu { position: static; }
-}
