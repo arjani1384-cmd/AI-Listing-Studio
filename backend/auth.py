@@ -9,10 +9,11 @@ from threading import Lock
 from time import monotonic
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
-from . import plans
+from . import images, plans
 from .history import history_db, history_partition, history_path
 
 router = APIRouter(prefix="/api/auth")
@@ -142,6 +143,48 @@ def session_status(request: Request, response: Response):
         "username": username,
         **plans.allowance(account_id),
     }
+
+
+AVATAR_MAX_BYTES = 5 * 1024 * 1024
+
+
+def prepare_avatars(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS account_avatars (
+        account_id INTEGER PRIMARY KEY, content BLOB NOT NULL)""")
+
+
+@router.get("/avatar", dependencies=[Depends(require_session)])
+def get_avatar(request: Request):
+    with history_db(registry=True) as db:
+        prepare_avatars(db)
+        row = db.execute(
+            "SELECT content FROM account_avatars WHERE account_id = ?", (request.state.account,)
+        ).fetchone()
+    headers = {"Cache-Control": "no-store"}
+    if row is None:
+        return Response(status_code=204, headers=headers)
+    return Response(row[0], media_type="image/png", headers=headers)
+
+
+@router.put("/avatar", dependencies=[Depends(require_session)])
+def save_avatar(request: Request, image: Annotated[UploadFile, File()]):
+    data = image.file.read(AVATAR_MAX_BYTES + 1)
+    if len(data) > AVATAR_MAX_BYTES:
+        raise HTTPException(413, "حجم عکس پروفایل باید حداکثر ۵ مگابایت باشد.")
+    try:
+        avatar = ImageOps.fit(images.decode(data), (192, 192), Image.Resampling.LANCZOS)
+    except images.ImageInputError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    content = images.encode(avatar)
+    with history_db(registry=True) as db:
+        prepare_avatars(db)
+        db.execute(
+            """INSERT INTO account_avatars (account_id, content) VALUES (?, ?)
+               ON CONFLICT(account_id) DO UPDATE SET content = excluded.content""",
+            (request.state.account, content),
+        )
+    return Response(content, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/register", status_code=204)
