@@ -549,6 +549,9 @@ function App({ onLogout, accountId, plan, refresh }) {
           <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
         </div>
         <div className="top-actions">
+          {plan.username && <div className="account-welcome">
+            <span>خوش اومدی،</span> <bdi>{plan.username}</bdi>
+          </div>}
           <Button className="plain" onClick={onLogout}>خروج</Button>
           <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>

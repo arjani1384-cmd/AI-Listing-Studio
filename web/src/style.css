@@ -167,6 +167,17 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
 }
 
 .top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.account-welcome {
+  align-self: center;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #eaf0ea;
+  color: var(--green);
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+.account-welcome bdi { font-weight: 700; }
 .top-actions .outline[aria-expanded="true"],
 .top-actions .outline:enabled:active {
   background: var(--green);
