@@ -5,7 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
-from . import phones, plans
+from . import plans
 from .auth import avatar_response, is_admin, prepare_avatars, require_session
 from .history import history_db
 
@@ -25,22 +25,20 @@ router = APIRouter(
 
 ACCOUNT_STATUS = """
 WITH usage AS (
-    SELECT coalesce(p.digest, g.account) AS quota_owner, kind FROM generations g
-    LEFT JOIN verified_phones p ON :phone_mode AND p.account = g.account
+    SELECT account, kind FROM generations
     WHERE created > :window AND (pending = 0 OR created > :reservation)
-    GROUP BY quota_owner, kind HAVING count(*) >= :limit
+    GROUP BY account, kind HAVING count(*) >= :limit
 ), demo AS (
     SELECT account, max(until) AS until FROM demo_orders
     WHERE :demo AND status = 'paid' GROUP BY account
 ), account_plans AS (
-    SELECT a.id, a.username, coalesce(p.digest, a.id) AS quota_owner, max(coalesce(s.until, 0), coalesce(d.until, 0)) AS until
+    SELECT a.id, a.username, max(coalesce(s.until, 0), coalesce(d.until, 0)) AS until
     FROM accounts a LEFT JOIN subscriptions s ON s.account = a.id
                     LEFT JOIN demo d ON d.account = a.id
-                    LEFT JOIN verified_phones p ON :phone_mode AND p.account = a.id
 ), account_status AS (
     SELECT *, until > :now AS active,
            until > :now AND until <= :soon AS expiring,
-           until <= :now AND EXISTS(SELECT 1 FROM usage WHERE usage.quota_owner = account_plans.quota_owner)
+           until <= :now AND EXISTS(SELECT 1 FROM usage WHERE usage.account = account_plans.id)
                AS exhausted
     FROM account_plans
 )
@@ -61,7 +59,6 @@ def accounts(
         "reservation": now - plans.RESERVATION_TIMEOUT,
         "limit": plans.LIMIT,
         "demo": plans.demo_checkout(),
-        "phone_mode": phones.enabled(),
         "q": q.lower(),
         "offset": offset,
         "page": PAGE_SIZE + 1,
@@ -69,8 +66,6 @@ def accounts(
     }
     with history_db(registry=True) as db:
         prepare_avatars(db)
-        if not phones.enabled():
-            phones.tables(db)
         plans.tables(db)
         db.execute("BEGIN")
         counts = db.execute(
