@@ -132,11 +132,16 @@ def session_status(request: Request, response: Response):
     account_id = session_account(request)
     if account_id is None:
         return {"authenticated": False}
+    with history_db(registry=True) as db:
+        account = db.execute("SELECT username FROM accounts WHERE id=?", (account_id,)).fetchone()
+    if account is None:
+        return {"authenticated": False}
     guest = plans.guest_id(request)
     return {
         "authenticated": True,
         "guestHistoryCount": guest_history_count(guest) if guest is not None else 0,
         "accountId": account_id,
+        "username": account[0],
         **plans.allowance(account_id),
     }
 
