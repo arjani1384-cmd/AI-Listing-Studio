@@ -4,7 +4,7 @@ import {
   ArrowDownToLine, ArrowLeft, Camera, CircleAlert, ClipboardCopy, CopyPlus, FileText, History, ImagePlus, ImageUp,
   LoaderCircle, LogOut, Plus, Sparkles, Trash2,
 } from 'lucide-react';
-import { readDraft, saveDraft } from './draft';
+import { readDrafts, saveDraft } from './draft';
 import Auth from './auth';
 import categories from './categories.json';
 import './style.css';
@@ -154,6 +154,22 @@ function AccountMenu({ plan, onLogout }) {
   </details>;
 }
 
+function DraftRow({ draft, current, disabled, onOpen, onDelete }) {
+  const url = usePreview(draft.studio || draft.image);
+  const name = [draft.details?.category, draft.details?.brand, draft.details?.model].filter(Boolean).join(' ');
+  return <li aria-current={current ? 'true' : undefined}>
+    <button className="history-label archive-item" type="button" disabled={disabled} onClick={onOpen}>
+      <span className="archive-thumb" aria-hidden="true">
+        {url ? <img src={url} alt="" /> : <FileText size={20} />}
+      </span>
+      <span><strong dir="auto">{name || 'پیش‌نویس بدون نام'}</strong>
+        <time dateTime={new Date(draft.updatedAt).toISOString()}>{historyDate.format(draft.updatedAt)}</time>
+      </span>
+    </button>
+    <Button icon={Trash2} className="outline history-delete" disabled={disabled} onClick={onDelete}>حذف</Button>
+  </li>;
+}
+
 function download(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -276,6 +292,10 @@ function App({ onLogout, accountId, plan, refresh }) {
   const [activeId, setActiveId] = useState(null);
   const [draftReady, setDraftReady] = useState(false);
   const [draftError, setDraftError] = useState(false);
+  const [drafts, setDrafts] = useState([]);
+  const [draftOpen, setDraftOpen] = useState(false);
+  const [draftId, setDraftId] = useState(() => crypto.randomUUID());
+  const pendingDrafts = useRef(new Set());
   const listing = history.find(item => item.id === activeId);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState({ image: '', listing: '' });
@@ -315,31 +335,52 @@ function App({ onLogout, accountId, plan, refresh }) {
     };
   }, []);
 
+  function restoreDraft(draft) {
+    setDraftId(draft.id);
+    setDetails({ ...initialDetails, ...draft.details });
+    setImage(draft.image ?? null);
+    setPhotoReplaced(draft.photoReplaced ?? false);
+    setStudio(draft.studio ?? null);
+    setActiveId(draft.activeId ?? null);
+  }
+
   useEffect(() => {
     let mounted = true;
-    readDraft(accountId).then(draft => {
-      if (!mounted || !draft) return;
-      setDetails({ ...initialDetails, ...draft.details });
-      setImage(draft.image);
-      setPhotoReplaced(draft.photoReplaced ?? false);
-      setStudio(draft.studio);
-      setActiveId(draft.activeId);
+    readDrafts(accountId).then(records => {
+      if (!mounted) return;
+      records.sort((first, second) => second.updatedAt - first.updatedAt);
+      setDrafts(records);
+      if (records[0]) restoreDraft(records[0]);
     }).catch(() => {
       if (mounted) setDraftError(true);
     }).finally(() => {
       if (mounted) setDraftReady(true);
     });
     return () => { mounted = false; };
-  }, []);
+  }, [accountId]);
 
   const restoringPhotos = busy === 'restore';
   useEffect(() => {
-    if (!draftReady || restoringPhotos) return;
-    const hasDraft = image || activeId || Object.keys(initialDetails)
-      .some(key => details[key] !== initialDetails[key]);
-    saveDraft(accountId, hasDraft ? { details, image, studio, activeId, photoReplaced } : null)
+    if (!draftReady || !draftId || activeId || restoringPhotos
+      || pendingDrafts.current.has(draftId)) return;
+    if (!image && !Object.keys(initialDetails).some(key => details[key] !== initialDetails[key])) return;
+    const record = { id: draftId, updatedAt: Date.now(), details, image, studio, photoReplaced };
+    setDrafts(items => [record, ...items.filter(item => item.id !== draftId)]);
+    saveDraft(accountId, draftId, record)
       .then(() => setDraftError(false), () => setDraftError(true));
-  }, [draftReady, restoringPhotos, details, image, studio, activeId, photoReplaced]);
+  }, [accountId, draftReady, draftId, restoringPhotos, details, image, studio, activeId, photoReplaced]);
+
+  async function deleteDraft(id) {
+    try {
+      await saveDraft(accountId, id, null);
+      setDrafts(items => items.filter(item => item.id !== id));
+      setDraftError(false);
+      return true;
+    } catch {
+      setDraftError(true);
+      return false;
+    }
+  }
 
   async function flushHistory() {
     if (historySaving.current) return;
@@ -451,6 +492,7 @@ function App({ onLogout, accountId, plan, refresh }) {
 
   async function openListing(item) {
     clearOutputs();
+    setDraftId(null);
     setImage(null);
     setDetails({ ...initialDetails, ...item.details });
     setActiveId(item.id);
@@ -519,6 +561,7 @@ function App({ onLogout, accountId, plan, refresh }) {
 
   function reset() {
     clearOutputs();
+    setDraftId(crypto.randomUUID());
     setImage(null);
     setDetails(initialDetails);
     if (fileInput.current) fileInput.current.value = '';
@@ -527,12 +570,9 @@ function App({ onLogout, accountId, plan, refresh }) {
 
   function createSimilarListing(item) {
     if (!item.details || !draftReady || busy || savingHistory) return;
-    const hasDraft = !activeId && (image || Object.keys(initialDetails)
-      .some(key => details[key] !== initialDetails[key]));
-    if (hasDraft && !window.confirm('پیش‌نویس فعلی با پیش‌نویس آگهی مشابه جایگزین شود؟')) return;
-
     const { category, categoryGroup, categoryType, brand, model } = item.details;
     clearOutputs();
+    setDraftId(crypto.randomUUID());
     setImage(null);
     if (fileInput.current) fileInput.current.value = '';
     setDetails({
@@ -559,6 +599,7 @@ function App({ onLogout, accountId, plan, refresh }) {
       const blob = await response.blob();
       if (controller.signal.aborted) return;
       clearOutputs();
+      setDraftId(crypto.randomUUID());
       setImage(new File([blob], 'headphones.jpg', { type: 'image/jpeg' }));
       setDetails({ ...initialDetails, categoryGroup: 'digital', categoryType: 'headphones',
         category: categories.digital.types.headphones, condition: 'used' });
@@ -643,9 +684,17 @@ function App({ onLogout, accountId, plan, refresh }) {
     form.append('record', JSON.stringify(saved));
     form.append('original', image);
     if (studio) form.append('studio', studio, 'studio.png');
-    enqueueHistory(() => listing
-      ? historyApi('PUT', '/' + saved.id + '/with-photos', form)
-      : historyApi('POST', '/with-photos', form));
+    const completedDraft = listing ? null : draftId;
+    if (completedDraft) pendingDrafts.current.add(completedDraft);
+    enqueueHistory(async () => {
+      await (listing
+        ? historyApi('PUT', '/' + saved.id + '/with-photos', form)
+        : historyApi('POST', '/with-photos', form));
+      if (completedDraft) {
+        await deleteDraft(completedDraft);
+        pendingDrafts.current.delete(completedDraft);
+      }
+    });
     setActiveId(saved.id);
     setPhotoReplaced(false);
     requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -697,7 +746,9 @@ function App({ onLogout, accountId, plan, refresh }) {
         <div className="top-actions studio-actions">
           <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
-          <Button icon={Plus} className="outline" disabled={!draftReady} onClick={reset}>آگهی جدید</Button>
+          <Button icon={FileText} className="outline" aria-expanded={draftOpen} aria-controls="listing-drafts"
+            onClick={() => setDraftOpen(open => !open)}>پیش‌نویس‌ها</Button>
+          <Button icon={Plus} className="outline" disabled={!draftReady || !!busy} onClick={reset}>آگهی جدید</Button>
           <AccountMenu plan={plan} onLogout={onLogout} />
         </div>
       </div>
@@ -738,6 +789,21 @@ function App({ onLogout, accountId, plan, refresh }) {
           تلاش دوباره
         </Button>
       </div>}
+      <section id="listing-drafts" className="panel history-panel" aria-labelledby="draft-title" hidden={!draftOpen}>
+        <h2 id="draft-title">پیش‌نویس‌ها</h2>
+        <p className="mode">پیش‌نویس‌ها در همین مرورگر ذخیره می‌شن.</p>
+        <ul className="history-list">
+          {drafts.map(draft => <DraftRow key={draft.id} draft={draft}
+            current={draft.id === draftId && !activeId}
+            disabled={!!busy || savingHistory || pendingDrafts.current.has(draft.id)}
+            onOpen={() => { clearOutputs(); restoreDraft(draft); setDraftOpen(false); }}
+            onDelete={async () => {
+              if (window.confirm('این پیش‌نویس حذف شود؟') && await deleteDraft(draft.id)
+                && draft.id === draftId && !activeId) reset();
+            }} />)}
+        </ul>
+        {!drafts.length && <p className="mode">هنوز پیش‌نویسی نداری.</p>}
+      </section>
       <section id="listing-history" className="panel history-panel" aria-labelledby="history-title" hidden={!historyOpen}>
         <h2 id="history-title">تاریخچهٔ آگهی‌ها</h2>
         <div className="archive-filters">
