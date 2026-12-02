@@ -6,9 +6,10 @@ import {
 } from 'lucide-react';
 import { readDraft, saveDraft } from './draft';
 import Auth from './auth';
+import categories from './categories.json';
 import './style.css';
 
-const initialDetails = { category: '', brand: '', model: '', condition: '', city: '', notes: '' };
+const initialDetails = { category: '', categoryGroup: '', categoryType: '', brand: '', model: '', condition: '', city: '', notes: '' };
 const SAMPLE = '/sample-headphones.jpg';
 const HISTORY_KEY = 'ai-listing-studio.listing-history.v1';
 const HISTORY_PAGE_SIZE = 20;
@@ -278,7 +279,12 @@ function App({ onLogout, accountId, plan, refresh }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState({ image: '', listing: '' });
   const [validateListing, setValidateListing] = useState(false);
-  const validCategory = /\p{L}/u.test(details.category);
+  const selectedGroup = categories[details.categoryGroup];
+  const legacyCategory = !details.categoryGroup && !details.categoryType && /\p{L}/u.test(details.category);
+  const validCategory = legacyCategory || Boolean(selectedGroup &&
+    (details.categoryType === 'other'
+      ? /\p{L}/u.test(details.category)
+      : selectedGroup.types[details.categoryType]));
   const missingCategory = validateListing && !validCategory;
   const [photoWarning, setPhotoWarning] = useState(null);
   const pendingListing = photoWarning && photoWarning.image === image && photoWarning.details === details ? photoWarning : null;
@@ -508,7 +514,8 @@ function App({ onLogout, accountId, plan, refresh }) {
       if (controller.signal.aborted) return;
       clearOutputs();
       setImage(new File([blob], 'headphones.jpg', { type: 'image/jpeg' }));
-      setDetails({ ...initialDetails, category: 'هدفون بی‌سیم', condition: 'used' });
+      setDetails({ ...initialDetails, categoryGroup: 'digital', categoryType: 'headphones',
+        category: categories.digital.types.headphones, condition: 'used' });
     } catch (failure) {
       if (!controller.signal.aborted) {
         setError(current => ({ ...current, image: failure.message }));
@@ -604,15 +611,10 @@ function App({ onLogout, accountId, plan, refresh }) {
   }
 
   function field(name, label, placeholder, maxLength) {
-    const required = name === 'category';
-    return <label>{required ? <span className="required-label">{label}{requiredMark}</span> : label}<input
-      required={required} aria-invalid={required && missingCategory}
-      aria-describedby={required && missingCategory ? 'category-required' : undefined}
+    return <label>{label}<input
       value={details[name]} onChange={event => setDetails({ ...details, [name]: event.target.value })}
       placeholder={placeholder} maxLength={maxLength} dir="auto"
-    />{required && missingCategory && <span id="category-required" className="error" role="alert">
-      {details.category.trim() ? 'یه دسته‌بندی معتبر وارد کن، مثلاً «کوله‌پشتی».' : 'دسته‌بندی کالا رو وارد کن.'}
-    </span>}</label>;
+    /></label>;
   }
 
   const modeMessage = {
@@ -752,7 +754,46 @@ function App({ onLogout, accountId, plan, refresh }) {
             if (image && validCategory && details.condition && !pendingListing) generate('listing');
           }}>
             <div className="form-grid">
-              {field('category', 'دسته‌بندی', 'مثلاً هدفون بی‌سیم', 100)}
+              <label>
+                <span className="required-label">گروه کالا{requiredMark}</span>
+                <select required value={legacyCategory ? 'legacy' : details.categoryGroup}
+                  aria-invalid={missingCategory && !selectedGroup}
+                  aria-describedby={missingCategory ? 'category-required' : undefined}
+                  onChange={event => {
+                    const categoryGroup = event.target.value;
+                    setDetails({ ...details, categoryGroup, categoryType: categoryGroup === 'other' ? 'other' : '', category: '' });
+                  }}>
+                  <option value="" disabled>انتخاب گروه</option>
+                  {legacyCategory && <option value="legacy" disabled>دسته‌بندی قبلی</option>}
+                  {Object.entries(categories).map(([id, group]) => <option key={id} value={id}>{group.label}</option>)}
+                </select>
+              </label>
+              <label>
+                <span className="required-label">نوع کالا{requiredMark}</span>
+                <select required disabled={!selectedGroup || details.categoryGroup === 'other'}
+                  value={legacyCategory ? 'legacy' : details.categoryType}
+                  aria-invalid={missingCategory && Boolean(selectedGroup) && !details.categoryType}
+                  aria-describedby={missingCategory ? 'category-required' : undefined}
+                  onChange={event => {
+                    const categoryType = event.target.value;
+                    setDetails({ ...details, categoryType, category: selectedGroup.types[categoryType] || '' });
+                  }}>
+                  <option value="" disabled>{selectedGroup ? 'انتخاب نوع کالا' : 'اول گروه کالا رو انتخاب کن'}</option>
+                  {legacyCategory && <option value="legacy">{details.category}</option>}
+                  {Object.entries(selectedGroup?.types || {}).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  {selectedGroup && <option value="other">نوع دیگر</option>}
+                </select>
+              </label>
+              {details.categoryType === 'other' && <label className="category-wide">
+                <span className="required-label">نام دقیق کالا{requiredMark}</span>
+                <input required value={details.category} maxLength={100} dir="auto"
+                  aria-invalid={missingCategory} aria-describedby={missingCategory ? 'category-required' : undefined}
+                  placeholder="مثلاً دستگاه ضبط صدا"
+                  onChange={event => setDetails({ ...details, category: event.target.value })} />
+              </label>}
+              {missingCategory && <p className="error category-wide" id="category-required" role="alert">
+                {details.categoryType === 'other' ? 'نام دقیق کالا رو وارد کن.' : 'گروه و نوع کالا رو انتخاب کن.'}
+              </p>}
               <label><span className="required-label">وضعیت کالا{requiredMark}</span><select required value={details.condition}
                 aria-invalid={missingCondition} aria-describedby={missingCondition ? 'condition-required' : undefined}
                 onChange={event => setDetails({ ...details, condition: event.target.value })}>
