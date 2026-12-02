@@ -177,6 +177,7 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
 }
 .welcome-card p {
   margin: 0;
+  text-align: center;
   font-size: clamp(1.05rem, 2vw, 1.4rem);
   font-weight: 700;
   overflow-wrap: anywhere;
