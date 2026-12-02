@@ -257,7 +257,8 @@ function App({ onLogout, accountId, plan, refresh }) {
   const [studio, setStudio] = useState(null);
   const [quotaNotice, setQuotaNotice] = useState(null);
   const [history, setHistory] = useState([]);
-  const [historyLimit, setHistoryLimit] = useState(HISTORY_PAGE_SIZE);
+  const [archiveQuery, setArchiveQuery] = useState({ q: '', group: '', kind: '', offset: 0 });
+  const [archive, setArchive] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(true);
   const historyQueue = useRef([]);
   const historySaving = useRef(false);
@@ -411,6 +412,26 @@ function App({ onLogout, accountId, plan, refresh }) {
     void loadSavedHistory();
   }, []);
 
+  useEffect(() => {
+    if (!historyOpen || historyLoading || savingHistory) return;
+    let cancelled = false;
+    const url = '/archive?' + new URLSearchParams(archiveQuery);
+    const timer = setTimeout(async () => {
+      try {
+        const result = await historyApi('GET', url);
+        if (!cancelled) setArchive(result);
+      } catch {
+        if (!cancelled) setArchive({ error: true });
+      }
+    }, 180);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [archiveQuery, historyOpen, historyLoading, savingHistory, history]);
+
+  function changeArchive(changes) {
+    setArchive(null);
+    setArchiveQuery(current => ({ ...current, offset: 0, ...changes }));
+  }
+
   function editListing(field, value) {
     const id = activeId;
     updateHistory(items => items.map(item => item.id === id ? { ...item, [field]: value } : item));
@@ -431,6 +452,7 @@ function App({ onLogout, accountId, plan, refresh }) {
     setImage(null);
     setDetails({ ...initialDetails, ...item.details });
     setActiveId(item.id);
+    requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     if (!item.hasImage) return;
 
     const controller = new AbortController();
@@ -693,23 +715,53 @@ function App({ onLogout, accountId, plan, refresh }) {
       </div>}
       <section id="listing-history" className="panel history-panel" aria-labelledby="history-title" hidden={!historyOpen}>
         <h2 id="history-title">تاریخچهٔ آگهی‌ها</h2>
-        <p className="mode">متن، جزئیات و عکس آگهی‌ها در پایگاه دادهٔ محلی ذخیره می‌شن.</p>
-        {historyLoading ? <p className="mode">در حال خواندن تاریخچه…</p> : history.length ? <>
-          <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
-            {history.slice(0, historyLimit).map(item => <li key={item.id} aria-current={item.id === activeId ? 'true' : undefined}>
-              <button type="button" className="history-label" disabled={!draftReady || !!busy || savingHistory} onClick={() => openListing(item)}>
-                <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
-                {item.id === activeId && <span className="history-current">آگهی باز</span>}
-                <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
+        <div className="archive-filters">
+          <label>جست‌وجو<input type="search" dir="auto" maxLength={100} value={archiveQuery.q}
+            placeholder="عنوان، برند، مدل یا نام کالا"
+            onChange={event => changeArchive({ q: event.target.value })} /></label>
+          <label>گروه کالا<select value={archiveQuery.group}
+            onChange={event => changeArchive({ group: event.target.value, kind: '' })}>
+            <option value="">همهٔ گروه‌ها</option>
+            {Object.entries(categories).map(([id, group]) => <option key={id} value={id}>{group.label}</option>)}
+          </select></label>
+          <label>نوع کالا<select value={archiveQuery.kind} disabled={!archiveQuery.group}
+            onChange={event => changeArchive({ kind: event.target.value })}>
+            <option value="">همهٔ انواع</option>
+            {Object.entries(categories[archiveQuery.group]?.types || {}).map(([id, label]) =>
+              <option key={id} value={id}>{label}</option>)}
+            {archiveQuery.group && <option value="other">نوع دیگر</option>}
+          </select></label>
+        </div>
+        {!archive || historyLoading ? <p className="mode" role="status">در حال خواندن تاریخچه…</p> :
+          archive.error ? <p className="error" role="alert">خواندن تاریخچه انجام نشد.
+            <Button className="outline" onClick={() => changeArchive({ offset: archiveQuery.offset })}>تلاش دوباره</Button>
+          </p> : <>
+          {archive.items.length ? <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
+            {archive.items.map(item => <li key={item.id} aria-current={item.id === activeId ? 'true' : undefined}>
+              <button type="button" className="history-label archive-item" disabled={!draftReady || !!busy || savingHistory}
+                onClick={() => openListing(item)}>
+                <span className="archive-thumb" aria-hidden="true">
+                  <FileText size={20} />
+                  {(item.hasImage || item.hasStudio) && <img loading="lazy"
+                    src={`/api/history/${item.id}/thumbnail`} alt="" onError={event => { event.currentTarget.hidden = true; }} />}
+                </span>
+                <span>
+                  <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
+                  {item.id === activeId && <span className="history-current">آگهی باز</span>}
+                  {item.details?.category && <small className="archive-category" dir="auto">{item.details.category}</small>}
+                  <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
+                </span>
               </button>
               <Button icon={Trash2} className="outline history-delete" disabled={!!busy} onClick={() => removeListing(item.id)}>حذف</Button>
             </li>)}
-          </ul>
-          {history.length > historyLimit && <Button className="outline history-more"
-            onClick={() => setHistoryLimit(limit => limit + HISTORY_PAGE_SIZE)}>
-            نمایش آگهی‌های قدیمی‌تر
-          </Button>}
-        </> : <p className="mode">هنوز آگهی‌ای ذخیره نشده است.</p>}
+          </ul> : <p className="mode">{archiveQuery.q || archiveQuery.group ? 'آگهی مطابق جست‌وجو پیدا نشد.' : 'آگهی‌ای در این صفحه نیست.'}</p>}
+          {(archiveQuery.offset > 0 || archive.nextOffset !== null) && <div className="archive-pagination">
+            <Button className="outline" disabled={!archiveQuery.offset}
+              onClick={() => changeArchive({ offset: Math.max(0, archiveQuery.offset - HISTORY_PAGE_SIZE) })}>صفحهٔ قبل</Button>
+            <Button className="outline" disabled={archive.nextOffset === null}
+              onClick={() => changeArchive({ offset: archive.nextOffset })}>صفحهٔ بعد</Button>
+          </div>}
+        </>}
       </section>
       <div className="intro">
         <h1>آگهی فروش بساز</h1>
