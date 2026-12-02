@@ -6,7 +6,6 @@ import {
 } from 'lucide-react';
 import { readDraft, saveDraft } from './draft';
 import Auth from './auth';
-import PhoneVerification from './phone-verification';
 import categories from './categories.json';
 import './style.css';
 
@@ -173,9 +172,7 @@ async function callApi(path, image, details, signal) {
   const response = await fetch(path, { method: 'POST', body: form, signal });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    const failure = new Error(typeof error.detail === 'string' ? error.detail : 'درخواست انجام نشد. دوباره تلاش کن.');
-    failure.status = response.status;
-    throw failure;
+    throw new Error(typeof error.detail === 'string' ? error.detail : 'درخواست انجام نشد. دوباره تلاش کن.');
   }
   return response;
 }
@@ -554,16 +551,11 @@ function App({ onLogout, accountId, plan, refresh }) {
   }
 
   const { listing: listingQuota, studio: studioQuota } = plan.quotas;
-  const [verifyPhone, setVerifyPhone] = useState(false);
-  const listingExhausted = !plan.phoneRequired && !plan.paid && listingQuota.remaining === 0;
-  const studioExhausted = !plan.phoneRequired && !plan.paid && studioQuota.remaining === 0;
+  const listingExhausted = !plan.paid && listingQuota.remaining === 0;
+  const studioExhausted = !plan.paid && studioQuota.remaining === 0;
 
   async function generate(kind) {
     if (!image || busy || (kind === 'studio' ? studioExhausted : listingExhausted)) return;
-    if (plan.phoneRequired) {
-      setVerifyPhone(true);
-      return;
-    }
     const controller = new AbortController();
     request.current = controller;
     setBusy(kind);
@@ -597,8 +589,7 @@ function App({ onLogout, accountId, plan, refresh }) {
     } catch (failure) {
       if (!controller.signal.aborted) {
         const message = failure instanceof TypeError ? 'ارتباط با برنامه برقرار نشد.' : failure.message;
-        if (failure.status === 428) setVerifyPhone(true);
-        else setError(current => ({ ...current, [panel]: message }));
+        setError(current => ({ ...current, [panel]: message }));
       }
     } finally {
       if (!controller.signal.aborted) await refresh();
@@ -687,7 +678,6 @@ function App({ onLogout, accountId, plan, refresh }) {
       </div>
     </header>
     <main>
-      {verifyPhone && <PhoneVerification onDismiss={() => setVerifyPhone(false)} onVerified={refresh} />}
       {quotaNotice && <QuotaExhaustionDialog notice={quotaNotice}
         subscriptionUrl={plan.demoCheckout ? '#/checkout' : plan.purchaseUrl}
         onDismiss={() => setQuotaNotice(null)} />}
@@ -696,12 +686,8 @@ function App({ onLogout, accountId, plan, refresh }) {
       </div>}
       <section className="panel quota-bar" aria-label="سهمیهٔ تولید">
         <div className="quota-row">
-          {plan.phoneRequired ? <Button className="outline" onClick={() => setVerifyPhone(true)}>
-            تأیید شماره برای فعال‌کردن سهمیهٔ رایگان
-          </Button> : <>
-            <QuotaCounter icon={FileText} label="متن آگهی" quota={listingQuota} paid={plan.paid} />
-            <QuotaCounter icon={Camera} label="تصویر استودیویی" quota={studioQuota} paid={plan.paid} />
-          </>}
+          <QuotaCounter icon={FileText} label="متن آگهی" quota={listingQuota} paid={plan.paid} />
+          <QuotaCounter icon={Camera} label="تصویر استودیویی" quota={studioQuota} paid={plan.paid} />
           {plan.demoCheckout && <a className="button outline quota-purchase" href="#/checkout">
             {plan.paid ? 'تمدید اشتراک' : 'خرید اشتراک'}
           </a>}
