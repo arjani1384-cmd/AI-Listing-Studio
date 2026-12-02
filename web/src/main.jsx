@@ -4,7 +4,7 @@ import {
   ArrowDownToLine, ArrowLeft, Camera, CircleAlert, ClipboardCopy, CopyPlus, FileText, History, ImagePlus, ImageUp,
   LoaderCircle, LogOut, Plus, Sparkles, Trash2,
 } from 'lucide-react';
-import { readDrafts, saveDraft } from './draft';
+import { listServerDrafts, readDrafts, readServerDraft, saveDraft, syncServerDraft } from './draft';
 import Auth from './auth';
 import StudioAdjustments, { composeStudio, studioDefaults } from './studio-adjustments';
 import categories from './categories.json';
@@ -156,14 +156,19 @@ function AccountMenu({ plan, onLogout }) {
 }
 
 function DraftRow({ draft, current, disabled, onOpen, onDelete }) {
-  const url = usePreview(draft.studio || draft.image);
+  const localUrl = usePreview(draft.studio || draft.image);
+  const remotePhoto = !draft.local && (draft.hasStudio ? 'studio' : draft.hasImage ? 'original' : '');
+  const url = localUrl || (remotePhoto ? `/api/drafts/${draft.id}/photos/${remotePhoto}?version=${draft.version}` : '');
   const name = [draft.details?.category, draft.details?.brand, draft.details?.model].filter(Boolean).join(' ');
   return <li aria-current={current ? 'true' : undefined}>
     <button className="history-label archive-item" type="button" disabled={disabled} onClick={onOpen}>
       <span className="archive-thumb" aria-hidden="true">
-        {url ? <img src={url} alt="" /> : <FileText size={20} />}
+        <FileText size={20} />
+        {url && <img key={url} src={url} alt="" loading="lazy"
+          onError={event => { event.currentTarget.hidden = true; }} />}
       </span>
       <span><strong dir="auto">{name || 'پیش‌نویس بدون نام'}</strong>
+        {draft.conflict && <small className="archive-category">برای ادامه یک نسخهٔ جدا باز کن</small>}
         <time dateTime={new Date(draft.updatedAt).toISOString()}>{historyDate.format(draft.updatedAt)}</time>
       </span>
     </button>
@@ -297,6 +302,13 @@ function App({ onLogout, accountId, plan, refresh }) {
   const [draftOpen, setDraftOpen] = useState(false);
   const [draftId, setDraftId] = useState(() => crypto.randomUUID());
   const pendingDrafts = useRef(new Set());
+  const draftVersions = useRef(new Map());
+  const dirtyDrafts = useRef(new Map());
+  const draftSync = useRef(Promise.resolve());
+  const draftTimer = useRef(null);
+  const loadedDraft = useRef(null);
+  const [draftSyncError, setDraftSyncError] = useState(false);
+  const [draftOpening, setDraftOpening] = useState(false);
   const listing = history.find(item => item.id === activeId);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState({ image: '', listing: '' });
@@ -340,6 +352,8 @@ function App({ onLogout, accountId, plan, refresh }) {
   }, []);
 
   function restoreDraft(draft) {
+    loadedDraft.current = draft;
+    if (draft.version) draftVersions.current.set(draft.id, draft.version);
     setDraftId(draft.id);
     setDetails({ ...initialDetails, ...draft.details });
     setImage(draft.image ?? null);
@@ -350,19 +364,87 @@ function App({ onLogout, accountId, plan, refresh }) {
     setActiveId(draft.activeId ?? null);
   }
 
+  function syncDrafts() {
+    clearTimeout(draftTimer.current);
+    draftSync.current = draftSync.current.then(async () => {
+      let failed = false;
+      for (const [id, record] of dirtyDrafts.current) {
+        try {
+          const version = await syncServerDraft(accountId, record, draftVersions.current.get(id) ?? record.version);
+          if (version) draftVersions.current.set(id, version);
+          const latest = dirtyDrafts.current.get(id);
+          if (latest !== record) {
+            if (latest && version) await saveDraft(accountId, id, { ...latest, version });
+            continue;
+          }
+          await saveDraft(accountId, id, record.deleted ? null : { ...record, dirty: false, version });
+          if (dirtyDrafts.current.get(id) === record) dirtyDrafts.current.delete(id);
+        } catch (failure) {
+          failed = true;
+          if (failure.conflict && record.deleted) {
+            try {
+              const remote = (await listServerDrafts()).find(item => item.id === id);
+              await saveDraft(accountId, id, null);
+              dirtyDrafts.current.delete(id);
+              if (remote) {
+                draftVersions.current.set(id, remote.version);
+                setDrafts(items => [...items.filter(item => item.id !== id), remote]);
+              }
+            } catch {
+              // Keep the pending deletion available for retry.
+            }
+          } else if (failure.conflict) {
+            setDrafts(items => items.map(item => item.id === id ? { ...item, conflict: true } : item));
+          }
+        }
+      }
+      setDraftSyncError(failed);
+    });
+    return draftSync.current;
+  }
+
   useEffect(() => {
     let mounted = true;
-    readDrafts(accountId).then(records => {
+    Promise.allSettled([readDrafts(accountId), listServerDrafts()]).then(async ([local, remote]) => {
       if (!mounted) return;
-      records.sort((first, second) => second.updatedAt - first.updatedAt);
-      setDrafts(records);
-      if (records[0]) restoreDraft(records[0]);
-    }).catch(() => {
-      if (mounted) setDraftError(true);
-    }).finally(() => {
-      if (mounted) setDraftReady(true);
+      const records = new Map((remote.value || []).map(record => [record.id, record]));
+      for (const record of local.value || []) {
+        const item = { ...record, local: true, dirty: record.dirty ?? !record.version };
+        if (item.dirty) {
+          dirtyDrafts.current.set(item.id, item);
+          if (item.deleted) records.delete(item.id);
+          else records.set(item.id, item);
+        } else if (remote.status === 'rejected' || records.get(item.id)?.version === item.version) {
+          records.set(item.id, item);
+        }
+      }
+      const sorted = [...records.values()].sort((first, second) => second.updatedAt - first.updatedAt);
+      setDrafts(sorted);
+      setDraftError(local.status === 'rejected');
+      setDraftSyncError(remote.status === 'rejected');
+      if (sorted[0]) {
+        try {
+          const record = await readServerDraft(sorted[0]);
+          if (mounted) {
+            restoreDraft(record);
+            await saveDraft(accountId, record.id, { ...record, dirty: record.dirty ?? false });
+          }
+        } catch {
+          if (mounted) setDraftError(true);
+        }
+      }
+      if (mounted) {
+        setDraftReady(true);
+        if (dirtyDrafts.current.size) void syncDrafts();
+      }
     });
-    return () => { mounted = false; };
+    const retry = () => { if (dirtyDrafts.current.size) void syncDrafts(); };
+    window.addEventListener('online', retry);
+    return () => {
+      mounted = false;
+      clearTimeout(draftTimer.current);
+      window.removeEventListener('online', retry);
+    };
   }, [accountId]);
 
   const restoringPhotos = busy === 'restore';
@@ -370,21 +452,61 @@ function App({ onLogout, accountId, plan, refresh }) {
     if (!draftReady || !draftId || activeId || restoringPhotos
       || pendingDrafts.current.has(draftId)) return;
     if (!image && !Object.keys(initialDetails).some(key => details[key] !== initialDetails[key])) return;
-    const record = { id: draftId, updatedAt: Date.now(), details, image, studio, studioCutout, studioSettings, photoReplaced };
+    const loaded = loadedDraft.current;
+    if (loaded?.id === draftId && loaded.details && image === loaded.image && studio === loaded.studio
+      && studioCutout === (loaded.studioCutout ?? null)
+      && Object.keys(initialDetails).every(key => details[key] === (loaded.details[key] ?? initialDetails[key]))) {
+      loadedDraft.current = null;
+      return;
+    }
+    const record = { id: draftId, updatedAt: Date.now(), details, image, studio, studioCutout,
+      studioSettings, photoReplaced, local: true, dirty: true, version: draftVersions.current.get(draftId) };
     setDrafts(items => [record, ...items.filter(item => item.id !== draftId)]);
+    dirtyDrafts.current.set(draftId, record);
     saveDraft(accountId, draftId, record)
       .then(() => setDraftError(false), () => setDraftError(true));
+    clearTimeout(draftTimer.current);
+    draftTimer.current = setTimeout(syncDrafts, 500);
   }, [accountId, draftReady, draftId, restoringPhotos, details, image, studio, studioCutout, studioSettings, activeId, photoReplaced]);
 
   async function deleteDraft(id) {
     try {
-      await saveDraft(accountId, id, null);
+      const current = drafts.find(item => item.id === id);
+      const record = { id, dirty: true, deleted: true, version: draftVersions.current.get(id) ?? current?.version };
+      await saveDraft(accountId, id, record);
+      dirtyDrafts.current.set(id, record);
       setDrafts(items => items.filter(item => item.id !== id));
       setDraftError(false);
+      void syncDrafts();
       return true;
     } catch {
       setDraftError(true);
       return false;
+    }
+  }
+
+  async function openDraft(draft, asCopy = false) {
+    setDraftOpening(true);
+    try {
+      const record = await readServerDraft(draft);
+      clearOutputs();
+      if (asCopy) {
+        const remote = (await listServerDrafts()).find(item => item.id === draft.id);
+        const id = crypto.randomUUID();
+        restoreDraft({ ...record, id, version: null });
+        loadedDraft.current = null;
+        await saveDraft(accountId, draft.id, null);
+        dirtyDrafts.current.delete(draft.id);
+        setDrafts(items => [...items.filter(item => item.id !== draft.id), ...(remote ? [remote] : [])]);
+      } else {
+        restoreDraft(record);
+        await saveDraft(accountId, record.id, { ...record, dirty: record.dirty ?? false });
+      }
+      setDraftOpen(false);
+    } catch {
+      setDraftError(true);
+    } finally {
+      setDraftOpening(false);
     }
   }
 
@@ -764,7 +886,7 @@ function App({ onLogout, accountId, plan, refresh }) {
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
           <Button icon={FileText} className="outline" aria-expanded={draftOpen} aria-controls="listing-drafts"
             onClick={() => setDraftOpen(open => !open)}>پیش‌نویس‌ها</Button>
-          <Button icon={Plus} className="outline" disabled={!draftReady || !!busy} onClick={reset}>آگهی جدید</Button>
+          <Button icon={Plus} className="outline" disabled={!draftReady || !!busy || draftOpening} onClick={reset}>آگهی جدید</Button>
           <AccountMenu plan={plan} onLogout={onLogout} />
         </div>
       </div>
@@ -812,12 +934,15 @@ function App({ onLogout, accountId, plan, refresh }) {
       </div>}
       <section id="listing-drafts" className="panel history-panel" aria-labelledby="draft-title" hidden={!draftOpen}>
         <h2 id="draft-title">پیش‌نویس‌ها</h2>
-        <p className="mode">پیش‌نویس‌ها در همین مرورگر ذخیره می‌شن.</p>
+        <p className="mode">پیش‌نویس‌های همگام‌شده روی دستگاه‌های دیگر این حساب هم در دسترس‌اند.</p>
+        {draftSyncError && <p className="error" role="status">برخی تغییرات هنوز با سرور همگام نشده‌اند.
+          <Button className="outline" onClick={syncDrafts}>تلاش دوباره</Button>
+        </p>}
         <ul className="history-list">
           {drafts.map(draft => <DraftRow key={draft.id} draft={draft}
             current={draft.id === draftId && !activeId}
-            disabled={!!busy || savingHistory || pendingDrafts.current.has(draft.id)}
-            onOpen={() => { clearOutputs(); restoreDraft(draft); setDraftOpen(false); }}
+            disabled={!!busy || savingHistory || draftOpening || pendingDrafts.current.has(draft.id)}
+            onOpen={() => openDraft(draft, draft.conflict)}
             onDelete={async () => {
               if (window.confirm('این پیش‌نویس حذف شود؟') && await deleteDraft(draft.id)
                 && draft.id === draftId && !activeId) reset();
@@ -850,7 +975,7 @@ function App({ onLogout, accountId, plan, refresh }) {
           </p> : <>
           {archive.items.length ? <ul className="history-list" tabIndex={0} aria-label="فهرست آگهی‌های ذخیره‌شده">
             {archive.items.map(item => <li key={item.id} aria-current={item.id === activeId ? 'true' : undefined}>
-              <button type="button" className="history-label archive-item" disabled={!draftReady || !!busy || savingHistory}
+              <button type="button" className="history-label archive-item" disabled={!draftReady || !!busy || savingHistory || draftOpening}
                 onClick={() => openListing(item)}>
                 <span className="archive-thumb" aria-hidden="true">
                   <FileText size={20} />
@@ -866,7 +991,7 @@ function App({ onLogout, accountId, plan, refresh }) {
               </button>
               <div className="archive-actions">
                 {item.details?.category && <Button icon={CopyPlus} className="outline"
-                  disabled={!draftReady || !!busy || savingHistory}
+                  disabled={!draftReady || !!busy || savingHistory || draftOpening}
                   onClick={() => createSimilarListing(item)}>ساخت آگهی مشابه</Button>}
                 <Button icon={Trash2} className="outline history-delete" disabled={!!busy}
                   onClick={() => removeListing(item.id)}>حذف</Button>
@@ -888,7 +1013,7 @@ function App({ onLogout, accountId, plan, refresh }) {
       {similarDraft && <p ref={similarNotice} tabIndex={-1} role="status" className="similar-listing-notice">
         مشخصات کالا منتقل شد. عکس جدید رو اضافه کن و وضعیت کالا رو انتخاب کن.
       </p>}
-      <div className="workspace" inert={!draftReady}>
+      <div className="workspace" inert={!draftReady || draftOpening}>
         <section className="panel photo-panel" aria-label="عکس محصول">
           <PanelTitle icon={Camera} title={<>عکس محصول{requiredMark}</>} note="عکس اصلی و نسخهٔ استودیویی" />
           <input ref={fileInput} type="file" accept=".jpg,.jpeg,.png,.webp" hidden

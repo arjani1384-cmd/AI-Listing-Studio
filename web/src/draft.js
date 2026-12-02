@@ -30,7 +30,7 @@ export async function readDrafts(accountId) {
     let migrated;
     legacy.onsuccess = () => {
       if (!legacy.result) return;
-      migrated = { ...legacy.result, id: crypto.randomUUID(), updatedAt: Date.now() };
+      migrated = { ...legacy.result, local: true, dirty: true, id: crypto.randomUUID(), updatedAt: Date.now() };
       store.put(migrated, base + migrated.id);
       store.delete(legacyKey);
     };
@@ -50,4 +50,57 @@ export async function saveDraft(accountId, id, draft) {
     transaction.oncomplete = resolve;
     transaction.onabort = () => reject(transaction.error);
   });
+}
+
+export async function listServerDrafts() {
+  const response = await fetch('/api/drafts', { cache: 'no-store' });
+  if (!response.ok) throw new Error('Draft list unavailable');
+  return response.json();
+}
+
+export async function readServerDraft(record) {
+  if (record.local) return record;
+  async function photo(kind, exists) {
+    if (!exists) return null;
+    const response = await fetch(`/api/drafts/${record.id}/photos/${kind}?version=${record.version}`, { cache: 'no-store' });
+    if (!response.ok) throw new Error('Draft photo unavailable');
+    return response.blob();
+  }
+  const [original, studio, studioCutout] = await Promise.all([
+    photo('original', record.hasImage), photo('studio', record.hasStudio), photo('cutout', record.hasCutout),
+  ]);
+  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[original?.type] || 'png';
+  return { ...record, local: true, image: original ? new File([original], `product.${extension}`, { type: original.type }) : null,
+    studio, studioCutout };
+}
+
+export async function syncServerDraft(accountId, record, version) {
+  const base = `/api/drafts/${record.id}`;
+  const headers = { 'X-Draft-Account': String(accountId) };
+  if (record.deleted) {
+    const response = await fetch(version ? base + '?version=' + encodeURIComponent(version) : base,
+      { method: 'DELETE', headers });
+    if (response.status === 409) {
+      const error = new Error('Draft conflict');
+      error.conflict = true;
+      throw error;
+    }
+    if (!response.ok) throw new Error('Draft deletion failed');
+    return null;
+  }
+  const form = new FormData();
+  form.append('record', JSON.stringify({
+    details: record.details, studioSettings: record.studioSettings, updatedAt: record.updatedAt, version,
+  }));
+  if (record.image) form.append('original', record.image);
+  if (record.studio) form.append('studio', record.studio, 'studio.png');
+  if (record.studioCutout) form.append('cutout', record.studioCutout, 'cutout.png');
+  const response = await fetch(base, { method: 'PUT', headers, body: form });
+  if (response.status === 409) {
+    const error = new Error('Draft conflict');
+    error.conflict = true;
+    throw error;
+  }
+  if (!response.ok) throw new Error('Draft save failed');
+  return (await response.json()).version;
 }
