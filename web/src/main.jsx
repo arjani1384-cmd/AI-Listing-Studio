@@ -216,7 +216,7 @@ function QuotaCounter({ icon: Icon, label, quota, paid }) {
           {entry.title && <>{entry.title} — </>}
           {new Date(entry.time * 1000).toLocaleString('fa-IR')}
         </li>)}</ul> : <p>هنوز مصرفی ثبت نشده</p>}
-        <p>هر تولید موفق، حتی تولید دوباره، از سهمیهٔ همان قابلیت کم می‌شود.</p>
+        {!paid && <p>هر تولید موفق، حتی تولید دوباره، از سهمیهٔ همان قابلیت کم می‌شود.</p>}
       </div>
     </details>
   </section>;
@@ -653,12 +653,11 @@ function App({ onLogout, accountId, plan, refresh }) {
           {!plan.demoCheckout && (listingExhausted || studioExhausted) && plan.purchaseUrl &&
             <a className="button outline quota-purchase" href={plan.purchaseUrl}>خرید اشتراک</a>}
         </div>
-        <div className="quota-footer">
-          <p>{plan.paid ?
-            `اشتراک فعال تا ${new Date(plan.until * 1000).toLocaleDateString('fa-IR')}` : 'بازهٔ متحرک ۳۰روزه'}</p>
+        {!plan.paid && <div className="quota-footer">
+          <p>بازهٔ متحرک ۳۰روزه</p>
           {!plan.demoCheckout && !plan.purchaseUrl &&
             (listingExhausted || studioExhausted) && <p>برای تهیهٔ اشتراک با مدیر استودیو تماس بگیر.</p>}
-        </div>
+        </div>}
       </section>
 
       {plan.guestHistoryCount > 0 && <div className="panel">
