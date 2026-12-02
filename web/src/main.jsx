@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, ClipboardCopy, FileText, History, ImagePlus, ImageUp,
+  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, ClipboardCopy, CopyPlus, FileText, History, ImagePlus, ImageUp,
   LoaderCircle, LogOut, Plus, Sparkles, Trash2,
 } from 'lucide-react';
 import { readDraft, saveDraft } from './draft';
@@ -296,6 +296,8 @@ function App({ onLogout, accountId, plan, refresh }) {
   const originalUrl = usePreview(image);
   const studioUrl = usePreview(studio);
   const fileInput = useRef(null);
+  const similarNotice = useRef(null);
+  const [similarDraft, setSimilarDraft] = useState(false);
   const output = useRef(null);
   const request = useRef(null);
 
@@ -477,6 +479,7 @@ function App({ onLogout, accountId, plan, refresh }) {
   }
 
   function clearOutputs({ keepListing = false } = {}) {
+    if (!keepListing) setSimilarDraft(false);
     request.current?.abort();
     request.current = null;
     setStudio(null);
@@ -520,6 +523,27 @@ function App({ onLogout, accountId, plan, refresh }) {
     setDetails(initialDetails);
     if (fileInput.current) fileInput.current.value = '';
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function createSimilarListing(item) {
+    if (!item.details || !draftReady || busy || savingHistory) return;
+    const hasDraft = !activeId && (image || Object.keys(initialDetails)
+      .some(key => details[key] !== initialDetails[key]));
+    if (hasDraft && !window.confirm('پیش‌نویس فعلی با پیش‌نویس آگهی مشابه جایگزین شود؟')) return;
+
+    const { category, categoryGroup, categoryType, brand, model } = item.details;
+    clearOutputs();
+    setImage(null);
+    if (fileInput.current) fileInput.current.value = '';
+    setDetails({
+      ...initialDetails, category: category || '', categoryGroup: categoryGroup || '',
+      categoryType: categoryType || '', brand: brand || '', model: model || '',
+    });
+    setSimilarDraft(true);
+    requestAnimationFrame(() => {
+      similarNotice.current?.focus({ preventScroll: true });
+      similarNotice.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   }
 
   async function loadSample() {
@@ -601,6 +625,7 @@ function App({ onLogout, accountId, plan, refresh }) {
   }
 
   function storeListing(data) {
+    setSimilarDraft(false);
     setPhotoWarning(null);
     const saved = {
       ...data,
@@ -752,7 +777,13 @@ function App({ onLogout, accountId, plan, refresh }) {
                   <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
                 </span>
               </button>
-              <Button icon={Trash2} className="outline history-delete" disabled={!!busy} onClick={() => removeListing(item.id)}>حذف</Button>
+              <div className="archive-actions">
+                {item.details?.category && <Button icon={CopyPlus} className="outline"
+                  disabled={!draftReady || !!busy || savingHistory}
+                  onClick={() => createSimilarListing(item)}>ساخت آگهی مشابه</Button>}
+                <Button icon={Trash2} className="outline history-delete" disabled={!!busy}
+                  onClick={() => removeListing(item.id)}>حذف</Button>
+              </div>
             </li>)}
           </ul> : <p className="mode">{archiveQuery.q || archiveQuery.group ? 'آگهی مطابق جست‌وجو پیدا نشد.' : 'آگهی‌ای در این صفحه نیست.'}</p>}
           {(archiveQuery.offset > 0 || archive.nextOffset !== null) && <div className="archive-pagination">
@@ -767,6 +798,9 @@ function App({ onLogout, accountId, plan, refresh }) {
         <h1>آگهی فروش بساز</h1>
         <p>عکس کالا رو آماده کن، جزئیات رو بنویس و آگهی رو دانلود کن.</p>
       </div>
+      {similarDraft && <p ref={similarNotice} tabIndex={-1} role="status" className="similar-listing-notice">
+        مشخصات کالا منتقل شد. عکس جدید رو اضافه کن و وضعیت کالا رو انتخاب کن.
+      </p>}
       <div className="workspace" inert={!draftReady}>
         <section className="panel photo-panel" aria-label="عکس محصول">
           <PanelTitle icon={Camera} title={<>عکس محصول{requiredMark}</>} note="عکس اصلی و نسخهٔ استودیویی" />
