@@ -605,7 +605,7 @@ def test_admin_reports_require_configured_account(monkeypatch):
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert response.json()["accounts"] == [
-        {"id": account, "username": CREDENTIALS["username"], "hasAvatar": False}
+        {"id": account, "username": CREDENTIALS["username"], "hasAvatar": False, "status": "free"}
     ]
     assert CLIENT.get(path, params={"q": "%"}).json()["accounts"] == []
     assert CLIENT.get(f"{path}/999").status_code == 404
@@ -646,3 +646,43 @@ def test_admin_can_view_another_accounts_avatar(monkeypatch):
         assert result.content == upload.content
         assert CLIENT.get(f"/api/admin/accounts/{owner}").json()["hasAvatar"] is True
         assert CLIENT.get("/api/admin/accounts?q=avatar-owner").json()["accounts"][0]["hasAvatar"]
+
+
+def test_admin_overview_counts_match_account_filters(monkeypatch):
+    from time import time
+
+    account = CLIENT.get("/api/auth/session").json()["accountId"]
+    monkeypatch.setenv("STUDIO_ADMIN_ACCOUNT_ID", str(account))
+    monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "1")
+    now = time()
+    with history_db(registry=True) as db:
+        plans.tables(db)
+        db.executemany(
+            "INSERT INTO accounts VALUES (?, ?, ?, ?)",
+            [(100, "soon-user", b"", b""), (101, "active-user", b"", b"")],
+        )
+        db.execute(
+            "INSERT INTO demo_orders VALUES ('demo', 100, 99000, 30, 'paid', ?)",
+            (now + 86400,),
+        )
+        db.execute("INSERT INTO subscriptions VALUES (101, ?)", (now + 8 * 86400,))
+    for _ in range(plans.LIMIT):
+        plans.finish(plans.reserve(account, "studio"), True)
+
+    path = "/api/admin/accounts"
+    for status, expected in {
+        "free": ["studio-owner"],
+        "active": ["active-user", "soon-user"],
+        "expiring": ["soon-user"],
+        "exhausted": ["studio-owner"],
+    }.items():
+        result = CLIENT.get(path, params={"status": status}).json()
+        assert result["overview"] == {"all": 3, "active": 2, "expiring": 1, "exhausted": 1}
+        assert [row["username"] for row in result["accounts"]] == expected
+    assert (
+        CLIENT.get(path, params={"status": "active", "q": "soon"}).json()["accounts"][0]["status"]
+        == "expiring"
+    )
+    assert CLIENT.get(path, params={"status": "free", "q": "soon"}).json()["accounts"] == []
+    monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "0")
+    assert CLIENT.get(path, params={"status": "expiring"}).json()["accounts"] == []

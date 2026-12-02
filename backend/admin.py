@@ -1,5 +1,8 @@
 """Read-only account, subscription and quota reports."""
 
+import time
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from . import plans
@@ -20,21 +23,87 @@ router = APIRouter(
 )
 
 
+ACCOUNT_STATUS = """
+WITH usage AS (
+    SELECT account, kind FROM generations
+    WHERE created > :window AND (pending = 0 OR created > :reservation)
+    GROUP BY account, kind HAVING count(*) >= :limit
+), demo AS (
+    SELECT account, max(until) AS until FROM demo_orders
+    WHERE :demo AND status = 'paid' GROUP BY account
+), account_plans AS (
+    SELECT a.id, a.username, max(coalesce(s.until, 0), coalesce(d.until, 0)) AS until
+    FROM accounts a LEFT JOIN subscriptions s ON s.account = a.id
+                    LEFT JOIN demo d ON d.account = a.id
+), account_status AS (
+    SELECT *, until > :now AS active,
+           until > :now AND until <= :soon AS expiring,
+           until <= :now AND EXISTS(SELECT 1 FROM usage WHERE usage.account = account_plans.id)
+               AS exhausted
+    FROM account_plans
+)
+"""
+
+
 @router.get("/accounts")
-def accounts(q: str = Query("", max_length=32), offset: int = Query(0, ge=0)):
+def accounts(
+    q: str = Query("", max_length=32),
+    offset: int = Query(0, ge=0),
+    status: Literal["all", "free", "active", "expiring", "exhausted"] = "all",
+):
+    now = time.time()
+    params = {
+        "now": now,
+        "soon": now + 7 * 86400,
+        "window": now - plans.MONTH,
+        "reservation": now - plans.RESERVATION_TIMEOUT,
+        "limit": plans.LIMIT,
+        "demo": plans.demo_checkout(),
+        "q": q.lower(),
+        "offset": offset,
+        "page": PAGE_SIZE + 1,
+        "status": status,
+    }
     with history_db(registry=True) as db:
         prepare_avatars(db)
+        plans.tables(db)
+        db.execute("BEGIN")
+        counts = db.execute(
+            ACCOUNT_STATUS
+            + """
+            SELECT count(*), coalesce(sum(active), 0), coalesce(sum(expiring), 0),
+                   coalesce(sum(exhausted), 0) FROM account_status
+            """,
+            params,
+        ).fetchone()
         rows = db.execute(
-            """SELECT id, username,
-                      EXISTS(SELECT 1 FROM account_avatars WHERE account_id=accounts.id)
-               FROM accounts WHERE instr(lower(username), ?) > 0 OR ? = ''
-               ORDER BY username, id LIMIT ? OFFSET ?""",
-            (q.lower(), q, PAGE_SIZE + 1, offset),
+            ACCOUNT_STATUS
+            + """
+            SELECT id, username, active, expiring,
+                   EXISTS(SELECT 1 FROM account_avatars WHERE account_id = account_status.id)
+            FROM account_status
+            WHERE (:q = '' OR instr(lower(username), :q) > 0)
+              AND CASE :status
+                  WHEN 'free' THEN NOT active
+                  WHEN 'active' THEN active
+                  WHEN 'expiring' THEN expiring
+                  WHEN 'exhausted' THEN exhausted
+                  ELSE 1
+              END
+            ORDER BY username, id LIMIT :page OFFSET :offset
+            """,
+            params,
         ).fetchall()
     return {
+        "overview": dict(zip(("all", "active", "expiring", "exhausted"), counts, strict=True)),
         "accounts": [
-            {"id": account, "username": name, "hasAvatar": bool(has_avatar)}
-            for account, name, has_avatar in rows[:PAGE_SIZE]
+            {
+                "id": account,
+                "username": name,
+                "hasAvatar": bool(has_avatar),
+                "status": "expiring" if expiring else "active" if active else "free",
+            }
+            for account, name, active, expiring, has_avatar in rows[:PAGE_SIZE]
         ],
         "nextOffset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None,
     }

@@ -1,11 +1,23 @@
 import React, { useEffect, useState } from 'react';
 
-import { ArrowLeft, ChevronLeft, FileText, Image, Search, ShieldCheck, Users } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, CircleAlert, Clock, FileText, Image, Search, ShieldCheck, Users } from 'lucide-react';
 
 const number = new Intl.NumberFormat('fa-IR');
 const date = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium' });
 const time = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short' });
 const orderStates = { pending: 'در انتظار', paid: 'موفق', cancelled: 'لغوشده' };
+
+const overviewCards = [
+  ['all', 'کل کاربران', Users],
+  ['active', 'اشتراک‌های فعال', ShieldCheck],
+  ['expiring', 'پایان اشتراک تا ۷ روز آینده', Clock],
+  ['exhausted', 'حساب‌های با سهمیهٔ تمام‌شده', CircleAlert],
+];
+const filters = [
+  ['all', 'همه'], ['free', 'رایگان'], ['active', 'اشتراک فعال'],
+  ['expiring', 'رو به پایان'], ['exhausted', 'اتمام سهمیه'],
+];
+const accountStatus = { free: 'رایگان', active: 'فعال', expiring: 'رو به پایان' };
 
 function useReport(url) {
   const [result, setResult] = useState(null);
@@ -91,15 +103,35 @@ function AccountReport({ id }) {
 
 export default function Admin({ allowed }) {
   const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('all');
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState(null);
-  const report = useReport(allowed ? '/api/admin/accounts?' + new URLSearchParams({ q: query.trim(), offset }) : null);
+  const report = useReport(allowed ? '/api/admin/accounts?' + new URLSearchParams({ q: query.trim(), offset, status }) : null);
+  const overview = useReport(allowed ? '/api/admin/accounts' : null);
+
+  function filterBy(value) {
+    setStatus(value);
+    setOffset(0);
+    setSelected(null);
+  }
+
   return <main className="admin-page">
     <header className="admin-header">
       <span className="admin-icon"><ShieldCheck size={26} aria-hidden="true" /></span>
       <h1>مدیریت استودیو</h1>
       <a className="button outline" href="#/">بازگشت به استودیو <ArrowLeft size={17} aria-hidden="true" /></a>
     </header>
+    {allowed && <section className="admin-overview" aria-label="نمای کلی استودیو">
+      {overview?.error && <p className="error" role="alert">{overview.error}</p>}
+      {overviewCards.map(([value, label, Icon]) =>
+        <button key={value} type="button" className="admin-overview-card"
+          aria-pressed={status === value} onClick={() => filterBy(value)}>
+          <span className="admin-icon"><Icon size={20} aria-hidden="true" /></span>
+          <span>{label}</span>
+          <strong>{overview?.data ? number.format(overview.data.overview[value]) : '—'}</strong>
+        </button>
+      )}
+    </section>}
     {!allowed ? <p role="alert">به این بخش دسترسی نداری.</p> : <div className="admin-grid">
       <section className="panel" aria-labelledby="admin-accounts">
         <h2 id="admin-accounts"><Users size={20} aria-hidden="true" /> کاربران</h2>
@@ -111,6 +143,10 @@ export default function Admin({ allowed }) {
             setSelected(null);
           }} />
         </label>
+        <div className="admin-filters" role="group" aria-label="فیلتر وضعیت حساب">
+          {filters.map(([value, label]) => <button key={value} type="button" className="button outline"
+            aria-pressed={status === value} onClick={() => filterBy(value)}>{label}</button>)}
+        </div>
         {!report && <p role="status">در حال دریافت کاربران…</p>}
         {report?.error && <p className="error" role="alert">{report.error}</p>}
         {report?.data && (report.data.accounts.length ? <ul className="admin-accounts">
@@ -118,11 +154,14 @@ export default function Admin({ allowed }) {
             <button type="button" className="admin-user"
               aria-pressed={selected === account.id} onClick={() => setSelected(account.id)}>
               <AdminAvatar {...account} />
-              <bdi>{account.username}</bdi><ChevronLeft size={16} aria-hidden="true" />
+              <bdi>{account.username}</bdi>
+              <span className="admin-badge" data-status={account.status === 'active' ? 'paid' :
+                account.status === 'expiring' ? 'pending' : 'free'}>{accountStatus[account.status]}</span>
+              <ChevronLeft size={16} aria-hidden="true" />
             </button>
           </li>)}
         </ul> : <p>کاربری پیدا نشد.</p>)}
-        <Pagination offset={offset} next={report?.data?.nextOffset} onChange={setOffset} />
+        <Pagination offset={offset} next={report?.data?.nextOffset} onChange={value => { setOffset(value); setSelected(null); }} />
       </section>
       <section className="panel" aria-label="جزئیات حساب">
         {selected ? <AccountReport key={selected} id={selected} /> : <div className="admin-empty">
