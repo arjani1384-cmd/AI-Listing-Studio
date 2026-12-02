@@ -549,9 +549,6 @@ function App({ onLogout, accountId, plan, refresh }) {
           <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
         </div>
         <div className="top-actions">
-          {plan.username && <div className="account-welcome">
-            <span>خوش اومدی،</span> <bdi>{plan.username}</bdi>
-          </div>}
           <Button className="plain" onClick={onLogout}>خروج</Button>
           <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
@@ -563,6 +560,9 @@ function App({ onLogout, accountId, plan, refresh }) {
       {quotaNotice && <QuotaExhaustionDialog notice={quotaNotice}
         subscriptionUrl={plan.demoCheckout ? '#/checkout' : plan.purchaseUrl}
         onDismiss={() => setQuotaNotice(null)} />}
+      {plan.username && <div className="welcome-card">
+        <p>خوش اومدی، <bdi>{plan.username}</bdi></p>
+      </div>}
       <section className="panel quota-bar" aria-label="سهمیهٔ تولید">
         <div className="quota-row">
           <QuotaCounter icon={FileText} label="متن آگهی" quota={listingQuota} paid={plan.paid} />

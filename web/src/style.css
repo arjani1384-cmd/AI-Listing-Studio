@@ -167,17 +167,21 @@ figcaption { font-size: .8rem; padding: 7px 10px; color: var(--ink); background:
 }
 
 .top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.account-welcome {
-  align-self: center;
-  max-width: 100%;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: #eaf0ea;
+.welcome-card {
+  margin-block-start: 16px;
+  padding: clamp(14px, 2.5vw, 22px) clamp(16px, 3vw, 28px);
+  border: 1px solid #dce8df;
+  border-radius: 16px;
+  background: linear-gradient(110deg, #f8faf6, #eaf3ec);
   color: var(--green);
-  font-size: .85rem;
+}
+.welcome-card p {
+  margin: 0;
+  font-size: clamp(1.05rem, 2vw, 1.4rem);
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
-.account-welcome bdi { font-weight: 700; }
+.welcome-card + .quota-bar { margin-block-start: 10px; }
 .top-actions .outline[aria-expanded="true"],
 .top-actions .outline:enabled:active {
   background: var(--green);

@@ -18,7 +18,7 @@ from .history import history_db, history_partition, history_path
 router = APIRouter(prefix="/api/auth")
 COOKIE_NAME = "listing_studio_session"
 SESSION_SECONDS = 8 * 60 * 60
-sessions: dict[str, tuple[float, int]] = {}
+sessions: dict[str, tuple[float, int, str]] = {}
 sessions_lock = Lock()
 
 
@@ -71,17 +71,18 @@ def limit_attempts():
         attempts.append(now)
 
 
-def session_account(request: Request) -> int | None:
+def current_session(request: Request) -> tuple[float, int, str] | None:
     token = request.cookies.get(COOKIE_NAME, "")
     with sessions_lock:
-        expires, account_id = sessions.get(token, (0, 0))
-    return account_id if expires > monotonic() else None
+        session = sessions.get(token)
+    return session if session and session[0] > monotonic() else None
 
 
 async def require_session(request: Request):
-    account_id = session_account(request)
-    if account_id is None:
+    session = current_session(request)
+    if session is None:
         raise HTTPException(401, "ابتدا وارد حساب شو.")
+    _, account_id, _ = session
     request.state.account = account_id
     history_partition.set(0 if account_id == 1 else account_id)
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
@@ -129,19 +130,16 @@ def import_guest_history(request: Request):
 @router.get("/session")
 def session_status(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    account_id = session_account(request)
-    if account_id is None:
+    session = current_session(request)
+    if session is None:
         return {"authenticated": False}
-    with history_db(registry=True) as db:
-        account = db.execute("SELECT username FROM accounts WHERE id=?", (account_id,)).fetchone()
-    if account is None:
-        return {"authenticated": False}
+    _, account_id, username = session
     guest = plans.guest_id(request)
     return {
         "authenticated": True,
         "guestHistoryCount": guest_history_count(guest) if guest is not None else 0,
         "accountId": account_id,
-        "username": account[0],
+        "username": username,
         **plans.allowance(account_id),
     }
 
@@ -162,7 +160,7 @@ def register(body: Registration, request: Request):
         except sqlite3.IntegrityError:
             raise HTTPException(409, "این نام کاربری قبلاً ثبت شده است.") from None
         account_id = cursor.lastrowid
-    return start_session(request, account_id)
+    return start_session(request, account_id, body.username)
 
 
 @router.post("/login", status_code=204)
@@ -179,17 +177,17 @@ def login(body: Login, request: Request):
         hash_password(body.password, account[1]), account[2]
     ):
         raise HTTPException(401, "نام کاربری یا گذرواژه درست نیست.")
-    return start_session(request, account[0])
+    return start_session(request, account[0], body.username)
 
 
-def start_session(request: Request, account_id: int):
+def start_session(request: Request, account_id: int, username: str):
     token = secrets.token_urlsafe(32)
     with sessions_lock:
         now = monotonic()
-        for expired in [key for key, (expires, _) in sessions.items() if expires <= now]:
+        for expired in [key for key, (expires, _, _) in sessions.items() if expires <= now]:
             del sessions[expired]
         sessions.pop(request.cookies.get(COOKIE_NAME, ""), None)
-        sessions[token] = (now + SESSION_SECONDS, account_id)
+        sessions[token] = (now + SESSION_SECONDS, account_id, username)
     response = Response(status_code=204)
     response.set_cookie(
         COOKIE_NAME,
