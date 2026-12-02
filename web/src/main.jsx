@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowDownToLine, ArrowLeft, Camera, CircleAlert, FileText, History, ImagePlus, ImageUp,
-  LoaderCircle, Plus, Sparkles, Trash2,
+  LoaderCircle, LogOut, Plus, Sparkles, Trash2,
 } from 'lucide-react';
 import { readDraft, saveDraft } from './draft';
 import Auth from './auth';
@@ -70,6 +70,86 @@ function usePreview(blob) {
     return () => URL.revokeObjectURL(next);
   }, [blob]);
   return url;
+}
+
+function AccountMenu({ plan, onLogout }) {
+  const menu = useRef(null);
+  const trigger = useRef(null);
+  const [avatar, setAvatar] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const avatarUrl = usePreview(avatar);
+  const { username, paid, until } = plan;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/auth/avatar', { signal: controller.signal, cache: 'no-store' })
+      .then(response => response.status === 200 ? response.blob() : null)
+      .then(blob => { if (!controller.signal.aborted) setAvatar(current => current ?? blob); })
+      .catch(() => {});
+    function closeOutside(event) {
+      if (!menu.current?.contains(event.target)) menu.current?.removeAttribute('open');
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    return () => {
+      controller.abort();
+      document.removeEventListener('pointerdown', closeOutside);
+    };
+  }, []);
+
+  async function changeAvatar(event) {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    setError('');
+    if (file.size > 5 * 1024 * 1024) {
+      setError('حجم عکس پروفایل باید حداکثر ۵ مگابایت باشد.');
+      return;
+    }
+    const body = new FormData();
+    body.append('image', file);
+    setSaving(true);
+    try {
+      const response = await fetch('/api/auth/avatar', { method: 'PUT', body });
+      if (!response.ok) {
+        const { detail } = await response.json().catch(() => ({}));
+        throw new Error(typeof detail === 'string' ? detail : 'ذخیرهٔ عکس انجام نشد.');
+      }
+      setAvatar(await response.blob());
+    } catch (failure) {
+      setError(failure instanceof TypeError ? 'اتصال به برنامه برقرار نشد.' : failure.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const avatarContent = avatarUrl ? <img src={avatarUrl} alt="" /> : username?.[0] || '؟';
+  return <details className="account-menu" ref={menu} onKeyDown={event => {
+    if (event.key === 'Escape' && menu.current.open) {
+      menu.current.open = false;
+      trigger.current.focus();
+    }
+  }}>
+    <summary className="account-avatar" aria-label="حساب کاربری" ref={trigger}>
+      <span aria-hidden="true">{avatarContent}</span>
+    </summary>
+    <div className="account-popover">
+      <div className="account-identity">
+        <span className="account-avatar" aria-hidden="true">{avatarContent}</span>
+        <div>
+          <strong><bdi>{username}</bdi></strong>
+          <small>{paid ? `اشتراک فعال تا ${new Date(until * 1000).toLocaleDateString('fa-IR')}` : 'حساب رایگان'}</small>
+        </div>
+      </div>
+      <label className="button outline account-upload">
+        <ImagePlus size={17} aria-hidden="true" />
+        {saving ? 'در حال ذخیره…' : avatar ? 'تغییر عکس پروفایل' : 'افزودن عکس پروفایل'}
+        <input type="file" accept="image/jpeg,image/png,image/webp" disabled={saving} onChange={changeAvatar} />
+      </label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <Button className="plain" icon={LogOut} onClick={onLogout}>خروج از حساب</Button>
+    </div>
+  </details>;
 }
 
 function download(blob, filename) {
@@ -544,12 +624,14 @@ function App({ onLogout, accountId, plan, refresh }) {
   return <>
     <header className="topbar">
       <div className="top-inner">
-        <div className="brand">
-          <span className="brand-icon" aria-hidden="true"><Camera size={23} strokeWidth={1.8} /></span>
-          <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
+        <div className="account-brand">
+          <div className="brand">
+            <span className="brand-icon" aria-hidden="true"><Camera size={23} strokeWidth={1.8} /></span>
+            <span><strong>استودیو آگهی</strong><small dir="ltr">AI Listing Studio</small></span>
+          </div>
+          <AccountMenu plan={plan} onLogout={onLogout} />
         </div>
         <div className="top-actions">
-          <Button className="plain" onClick={onLogout}>خروج</Button>
           <Button icon={History} className="outline" aria-expanded={historyOpen} aria-controls="listing-history"
             onClick={() => setHistoryOpen(open => !open)}>تاریخچه</Button>
           <Button icon={Plus} className="outline" disabled={!draftReady} onClick={reset}>آگهی جدید</Button>

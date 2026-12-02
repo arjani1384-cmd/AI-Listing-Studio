@@ -558,3 +558,27 @@ def test_demo_order_lifecycle(monkeypatch):
     monkeypatch.delenv("STUDIO_DEMO_CHECKOUT")
     assert not CLIENT.get("/api/auth/session").json()["paid"]
     assert CLIENT.post("/api/demo-orders").status_code == 404
+
+
+def test_avatar_is_private_and_persists_across_login():
+    path = "/api/auth/avatar"
+    assert CLIENT.get(path).status_code == 204
+    assert CLIENT.put(path, files={"image": ("bad.png", b"invalid")}).status_code == 422
+    uploaded = CLIENT.put(path, files={"image": ("avatar.jpg", SAMPLE.read_bytes())})
+    assert uploaded.status_code == 200
+    assert uploaded.headers["cache-control"] == "no-store"
+    with Image.open(BytesIO(uploaded.content)) as avatar:
+        assert avatar.format == "PNG"
+        assert avatar.size == (192, 192)
+
+    with TestClient(main.app) as other:
+        assert other.get(path).status_code == 401
+        assert other.put(path, files={"image": ("avatar.jpg", SAMPLE.read_bytes())}).status_code == 401
+        assert other.post(
+            "/api/auth/register", json={**CREDENTIALS, "username": "other-owner"}
+        ).status_code == 204
+        assert other.get(path).status_code == 204
+
+    assert CLIENT.post("/api/auth/logout").status_code == 204
+    assert CLIENT.post("/api/auth/login", json=CREDENTIALS).status_code == 204
+    assert CLIENT.get(path).content == uploaded.content
