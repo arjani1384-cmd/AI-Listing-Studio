@@ -158,17 +158,21 @@ def prepare_avatars(db):
         account_id INTEGER PRIMARY KEY, content BLOB NOT NULL)""")
 
 
-@router.get("/avatar", dependencies=[Depends(require_session)])
-def get_avatar(request: Request):
+def avatar_response(account_id: int):
     with history_db(registry=True) as db:
         prepare_avatars(db)
         row = db.execute(
-            "SELECT content FROM account_avatars WHERE account_id = ?", (request.state.account,)
+            "SELECT content FROM account_avatars WHERE account_id = ?", (account_id,)
         ).fetchone()
     headers = {"Cache-Control": "no-store"}
     if row is None:
         return Response(status_code=204, headers=headers)
     return Response(row[0], media_type="image/png", headers=headers)
+
+
+@router.get("/avatar", dependencies=[Depends(require_session)])
+def get_avatar(request: Request):
+    return avatar_response(request.state.account)
 
 
 @router.put("/avatar", dependencies=[Depends(require_session)])
