@@ -690,7 +690,12 @@ def test_admin_overview_counts_match_account_filters(monkeypatch):
 
 def test_category_picker_validates_and_persists_hierarchy(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "demo")
-    picked = {**DETAILS, "category": "wrong label", "categoryGroup": "digital", "categoryType": "phone"}
+    picked = {
+        **DETAILS,
+        "category": "wrong label",
+        "categoryGroup": "digital",
+        "categoryType": "phone",
+    }
     assert upload(details={**picked, "categoryGroup": "home"}).status_code == 422
     assert upload(details={**picked, "categoryType": "other", "category": "123"}).status_code == 422
     result = upload(details=picked)
@@ -710,4 +715,7 @@ def test_category_picker_validates_and_persists_hierarchy(monkeypatch):
     assert saved["categoryGroup"] == "digital"
     assert saved["categoryType"] == "phone"
     assert saved["category"] == "گوشی موبایل"
-    assert upload(details={**picked, "categoryType": "other", "category": "ضبط صدا"}).status_code == 200
+    assert (
+        upload(details={**picked, "categoryType": "other", "category": "ضبط صدا"}).status_code
+        == 200
+    )
