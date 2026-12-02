@@ -210,16 +210,16 @@ function QuotaCounter({ icon: Icon, label, quota, paid }) {
           <span key={index} data-available={index < quota.remaining} />)}
       </span>}
     </div>
-    <details className="quota-details">
+    {!paid && <details className="quota-details">
       <summary>ریز مصرف {label}</summary>
       <div className="quota-details-body">
         {quota.usage.length > 0 ? <ul>{quota.usage.map((entry, index) => <li key={index}>
           {entry.title && <>{entry.title} — </>}
           {new Date(entry.time * 1000).toLocaleString('fa-IR')}
         </li>)}</ul> : <p>هنوز مصرفی ثبت نشده</p>}
-        {!paid && <p>هر تولید موفق، حتی تولید دوباره، از سهمیهٔ همان قابلیت کم می‌شود.</p>}
+        <p>هر تولید موفق، حتی تولید دوباره، از سهمیهٔ همان قابلیت کم می‌شود.</p>
       </div>
-    </details>
+    </details>}
   </section>;
 }
 
