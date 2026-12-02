@@ -484,3 +484,14 @@ summary.account-avatar::-webkit-details-marker { display: none; }
 }
 
 .category-wide { grid-column: 1 / -1; }
+
+.listing-output { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); align-items: start; gap: 20px; }
+.listing-output-photo { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: #f5f8f5; }
+.listing-output-photo figure { margin: 0; }
+.listing-output-photo img { display: block; width: 100%; max-height: 340px; object-fit: contain; border-radius: 9px; }
+.listing-output-photo figcaption { margin-top: 8px; color: var(--muted); }
+.listing-output-photo p { margin: 0; color: var(--muted); }
+.listing-output-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 700px) {
+  .listing-output { grid-template-columns: minmax(0, 1fr); }
+}
