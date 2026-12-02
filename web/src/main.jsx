@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, FileText, History, ImagePlus, ImageUp,
+  ArrowDownToLine, ArrowLeft, Camera, CircleAlert, ClipboardCopy, FileText, History, ImagePlus, ImageUp,
   LoaderCircle, LogOut, Plus, Sparkles, Trash2,
 } from 'lucide-react';
 import { readDraft, saveDraft } from './draft';
@@ -604,10 +604,26 @@ function App({ onLogout, accountId, plan, refresh }) {
     requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
+  const listingText = listing ? [listing.title, listing.description, listing.featureText]
+    .map(part => part.trim()).filter(Boolean).join('\n\n') : '';
+  const [copyResult, setCopyResult] = useState(null);
+  const copyStatus = copyResult?.id === listing?.id && copyResult?.text === listingText
+    ? copyResult.status : '';
+  const outputPhoto = !photoReplaced && !restoringPhotos ? studioUrl || originalUrl : '';
+
   function saveListing() {
-    const { title, description, featureText } = listing;
-    const parts = [title.trim(), description.trim(), featureText.trim()];
-    download(new Blob([parts.filter(Boolean).join('\n\n')], { type: 'text/plain;charset=utf-8' }), 'listing.txt');
+    download(new Blob([listingText], { type: 'text/plain;charset=utf-8' }), 'listing.txt');
+  }
+
+  async function copyListing() {
+    setCopyResult(null);
+    const copied = { id: listing.id, text: listingText };
+    try {
+      await navigator.clipboard.writeText(listingText);
+      setCopyResult({ ...copied, status: 'copied' });
+    } catch {
+      setCopyResult({ ...copied, status: 'failed' });
+    }
   }
 
   function field(name, label, placeholder, maxLength) {
@@ -832,17 +848,35 @@ function App({ onLogout, accountId, plan, refresh }) {
       </div>
 
       <section ref={output} className="panel result-panel" aria-label="آگهی آماده">
-        <PanelTitle icon={FileText} title="متن آگهی" note={listing ? 'قبل از دانلود بررسی و ویرایش کن.' : 'بعد از تولید، متن قابل ویرایش اینجا نمایش داده می‌شود.'} />
-        {listing && <div className="editor">
-          {listing.demo && <p className="mode">این آگهی خروجی نمونه است.</p>}
-          <label>عنوان<input value={listing.title} maxLength={270}
-            onChange={event => editListing('title', event.target.value)} /></label>
-          <label>توضیحات<textarea rows={6} value={listing.description} maxLength={3000}
-            onChange={event => editListing('description', event.target.value)} /></label>
-          <label>ویژگی‌ها<textarea rows={3} placeholder="هر ویژگی را در یک خط بنویس."
-            value={listing.featureText} maxLength={2000}
-            onChange={event => editListing('featureText', event.target.value)} /></label>
-          <Button icon={ArrowDownToLine} className="primary" onClick={saveListing}>دانلود TXT</Button>
+        <PanelTitle icon={FileText} title="آگهی آماده" note={listing ? 'متن رو بررسی کن و خروجی آگهی رو بردار.' : 'بعد از تولید، متن قابل ویرایش اینجا نمایش داده می‌شود.'} />
+        {listing && <div className="listing-output">
+          <div className="listing-output-photo">
+            {outputPhoto ? <figure>
+              <img src={outputPhoto} alt={studioUrl ? 'تصویر استودیویی کالا' : 'عکس اصلی کالا'} />
+              <figcaption>{studioUrl ? 'تصویر استودیویی' : 'عکس اصلی'}</figcaption>
+            </figure> : <p>{restoringPhotos ? 'در حال بازیابی عکس آگهی…' : 'عکس این خروجی در دسترس نیست.'}</p>}
+            {outputPhoto && studio && studioUrl && <Button icon={ArrowDownToLine} className="outline"
+              onClick={() => download(studio, 'studio.png')}>دانلود تصویر استودیویی</Button>}
+          </div>
+          <div className="editor">
+            {listing.demo && <p className="mode">این آگهی خروجی نمونه است.</p>}
+            <label>عنوان<input value={listing.title} maxLength={270}
+              onChange={event => editListing('title', event.target.value)} /></label>
+            <label>توضیحات<textarea rows={6} value={listing.description} maxLength={3000}
+              onChange={event => editListing('description', event.target.value)} /></label>
+            <label>ویژگی‌ها<textarea rows={3} placeholder="هر ویژگی را در یک خط بنویس."
+              value={listing.featureText} maxLength={2000}
+              onChange={event => editListing('featureText', event.target.value)} /></label>
+            <div className="listing-output-actions">
+              <Button icon={ClipboardCopy} className="primary" disabled={!listingText}
+                onClick={copyListing}>کپی متن آگهی</Button>
+              <Button icon={ArrowDownToLine} className="outline" onClick={saveListing}>دانلود TXT</Button>
+            </div>
+            <div aria-live="polite">
+              {copyStatus === 'copied' && <p className="mode">متن آگهی کپی شد.</p>}
+              {copyStatus === 'failed' && <p className="error">کپی انجام نشد. متن را انتخاب کن یا فایل TXT را دانلود کن.</p>}
+            </div>
+          </div>
         </div>}
       </section>
     </main>
