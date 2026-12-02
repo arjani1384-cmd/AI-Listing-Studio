@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from . import phones
 from .history import history_db
 
 MONTH = 30 * 86400
@@ -39,6 +40,8 @@ def active_until(db, account):
 
 
 def tables(db):
+    if phones.enabled():
+        phones.tables(db)
     db.execute("""CREATE TABLE IF NOT EXISTS demo_orders
                (id TEXT PRIMARY KEY, account INTEGER, amount INTEGER, days INTEGER, status TEXT, until REAL)""")
     db.execute("CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY, digest TEXT UNIQUE)")
@@ -72,7 +75,16 @@ def guest_id(request):
         return row[0] if row else None
 
 
-def generation_usage(db, account, now):
+def generation_usage(db, account, now, phone=None):
+    if phone:
+        return db.execute(
+            """SELECT g.kind, g.created, g.pending, NULL
+               FROM generations g
+               JOIN verified_phones p ON p.account=g.account
+               WHERE p.digest=? AND g.created>? AND (g.pending=0 OR g.created>?)
+               ORDER BY g.created DESC""",
+            (phone, now - MONTH, now - RESERVATION_TIMEOUT),
+        ).fetchall()
     return db.execute(
         """SELECT g.kind, g.created, g.pending, t.title
            FROM generations g LEFT JOIN generation_titles t ON t.id=g.id
@@ -88,7 +100,9 @@ def allowance(account):
         db.execute("BEGIN")
         now = time.time()
         until = active_until(db, account)
-        usage = generation_usage(db, account, now)
+        phone = phones.phone_for(db, account) if phones.enabled() else None
+        usage = generation_usage(db, account, now, phone)
+        own_usage = generation_usage(db, account, now) if phone else usage
         quotas = {}
         for kind in QUOTA_ERRORS:
             entries = [row for row in usage if row[0] == kind]
@@ -97,12 +111,13 @@ def allowance(account):
                 "remaining": max(0, LIMIT - len(entries)),
                 "usage": [
                     {"time": created, "title": title}
-                    for _, created, pending, title in entries
-                    if not pending
+                    for entry_kind, created, pending, title in own_usage
+                    if entry_kind == kind and not pending
                 ],
             }
         return {
             "paid": until > now,
+            "phoneRequired": phones.enabled() and not phone and until <= now,
             "until": until,
             "demoCheckout": demo_checkout(),
             "amount": PRICE,
@@ -118,7 +133,10 @@ def reserve(account, kind):
         now = time.time()
         if active_until(db, account) > now:
             return None
-        usage = generation_usage(db, account, now)
+        phone = phones.phone_for(db, account) if phones.enabled() else None
+        if phones.enabled() and not phone:
+            raise HTTPException(428, phones.VERIFY_REQUIRED)
+        usage = generation_usage(db, account, now, phone)
         if sum(row[0] == kind for row in usage) >= LIMIT:
             raise HTTPException(403, QUOTA_ERRORS[kind])
         key = uuid4().hex
@@ -145,7 +163,8 @@ def finish(key, success, title=None):
                 if title is not None:
                     db.execute("INSERT INTO generation_titles VALUES (?,?)", (key, title))
                 account, kind = completed
-                usage = generation_usage(db, account, now)
+                phone = phones.phone_for(db, account) if phones.enabled() else None
+                usage = generation_usage(db, account, now, phone)
                 # Alert on the last completed generation, regardless of reservation order.
                 completed_count = sum(row[0] == kind and not row[2] for row in usage)
                 if completed_count == LIMIT and active_until(db, account) <= now:

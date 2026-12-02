@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import admin, checkout, plans
+from . import admin, checkout, phones, plans
 from .auth import require_session
 from .auth import router as auth_router
 from .history import router as history_router
@@ -25,6 +25,7 @@ app = FastAPI(title="AI Listing Studio")
 app.include_router(auth_router)
 app.include_router(admin.router)
 app.include_router(checkout.router)
+app.include_router(phones.create_router(require_session))
 protected = [Depends(require_session)]
 OTHER_QUOTA_REMAINING = "X-Other-Quota-Remaining"
 app.include_router(history_router, dependencies=protected)
