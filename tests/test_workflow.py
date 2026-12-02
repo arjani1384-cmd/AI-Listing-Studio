@@ -604,7 +604,9 @@ def test_admin_reports_require_configured_account(monkeypatch):
     response = CLIENT.get(path, params={"q": "OWNER"})
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert response.json()["accounts"] == [{"id": account, "username": CREDENTIALS["username"]}]
+    assert response.json()["accounts"] == [
+        {"id": account, "username": CREDENTIALS["username"], "hasAvatar": False}
+    ]
     assert CLIENT.get(path, params={"q": "%"}).json()["accounts"] == []
     assert CLIENT.get(f"{path}/999").status_code == 404
 
@@ -623,3 +625,24 @@ def test_admin_reports_require_configured_account(monkeypatch):
         credentials = {**CREDENTIALS, "username": "another-owner"}
         assert other.post("/api/auth/register", json=credentials).status_code == 204
         assert other.get(f"{path}/{account}").status_code == 403
+
+
+def test_admin_can_view_another_accounts_avatar(monkeypatch):
+    account = CLIENT.get("/api/auth/session").json()["accountId"]
+    monkeypatch.setenv("STUDIO_ADMIN_ACCOUNT_ID", str(account))
+    with TestClient(main.app) as other:
+        credentials = {**CREDENTIALS, "username": "avatar-owner"}
+        assert other.post("/api/auth/register", json=credentials).status_code == 204
+        owner = other.get("/api/auth/session").json()["accountId"]
+        path = f"/api/admin/accounts/{owner}/avatar"
+        assert CLIENT.get(path).status_code == 204
+        upload = other.put("/api/auth/avatar", files={"image": ("avatar.jpg", SAMPLE.read_bytes())})
+        assert upload.status_code == 200
+        assert other.get(path).status_code == 403
+        assert TestClient(main.app).get(path).status_code == 401
+        result = CLIENT.get(path)
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "no-store"
+        assert result.content == upload.content
+        assert CLIENT.get(f"/api/admin/accounts/{owner}").json()["hasAvatar"] is True
+        assert CLIENT.get("/api/admin/accounts?q=avatar-owner").json()["accounts"][0]["hasAvatar"]

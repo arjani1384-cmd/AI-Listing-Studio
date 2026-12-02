@@ -32,15 +32,24 @@ function Pagination({ offset, next, onChange }) {
   </div>;
 }
 
+function AdminAvatar({ id, username, hasAvatar }) {
+  const [unavailable, setUnavailable] = useState(false);
+  return <span className="admin-avatar" aria-hidden="true">
+    <span>{username[0].toUpperCase()}</span>
+    {hasAvatar && !unavailable && <img src={`/api/admin/accounts/${id}/avatar`} alt=""
+      onError={() => setUnavailable(true)} />}
+  </span>;
+}
+
 function AccountReport({ id }) {
   const [offset, setOffset] = useState(0);
   const report = useReport('/api/admin/accounts/' + id + '?offset=' + offset);
   if (!report) return <p role="status">در حال دریافت اطلاعات حساب…</p>;
   if (report.error) return <p className="error" role="alert">{report.error}</p>;
-  const { username, paid, until, quotas, orders, nextOffset } = report.data;
+  const { username, hasAvatar, paid, until, quotas, orders, nextOffset } = report.data;
   return <>
     <header className="admin-identity">
-      <span className="admin-avatar" aria-hidden="true">{username[0].toUpperCase()}</span>
+      <AdminAvatar id={id} username={username} hasAvatar={hasAvatar} />
       <h2><bdi>{username}</bdi><small>حساب شمارهٔ {number.format(id)}</small></h2>
       <div className="admin-plan">
         <span className="admin-badge" data-status={paid ? 'paid' : until ? 'cancelled' : 'free'}>
@@ -108,7 +117,7 @@ export default function Admin({ allowed }) {
           {report.data.accounts.map(account => <li key={account.id}>
             <button type="button" className="admin-user"
               aria-pressed={selected === account.id} onClick={() => setSelected(account.id)}>
-              <span className="admin-avatar" aria-hidden="true">{account.username[0].toUpperCase()}</span>
+              <AdminAvatar {...account} />
               <bdi>{account.username}</bdi><ChevronLeft size={16} aria-hidden="true" />
             </button>
           </li>)}
