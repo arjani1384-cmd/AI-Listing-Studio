@@ -514,3 +514,10 @@ summary.account-avatar::-webkit-details-marker { display: none; }
   .history-list li:has(.archive-actions) { grid-template-columns: minmax(0, 1fr); }
   .archive-actions { justify-content: start; width: fit-content; }
 }
+
+.studio-adjustments canvas { display: block; width: min(100%, 300px); height: auto; margin: 12px auto; border: 1px solid var(--border); border-radius: 10px; }
+.studio-adjustments fieldset { border: 0; padding: 0; margin: 0 0 10px; }
+.studio-colors { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 6px; }
+.studio-swatch { width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 50%; cursor: pointer; }
+.studio-swatch[aria-pressed="true"] { outline: 2px solid var(--green); outline-offset: 2px; }
+.studio-adjustments input[type="range"] { padding-inline: 0; accent-color: var(--green); }

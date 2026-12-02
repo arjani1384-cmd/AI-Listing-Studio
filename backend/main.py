@@ -16,7 +16,7 @@ from . import admin, checkout, plans
 from .auth import require_session
 from .auth import router as auth_router
 from .history import router as history_router
-from .images import MAX_BYTES, ImageInputError, decode, studio_png, vision_jpeg
+from .images import MAX_BYTES, ImageInputError, decode, studio_cutout_png, studio_png, vision_jpeg
 from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing, ollama_listing
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,14 +68,14 @@ async def validate_image(image: Annotated[UploadFile, File()]):
 
 
 @app.post("/api/studio", dependencies=protected)
-async def studio(request: Request, image: Annotated[UploadFile, File()]):
+async def studio(request: Request, image: Annotated[UploadFile, File()], cutout: bool = False):
     data = await image_bytes(image)
 
     def generate():
         reservation = plans.reserve(request.state.account, "studio")
         result = None
         try:
-            result = studio_png(decode(data))
+            result = (studio_cutout_png if cutout else studio_png)(decode(data))
         except ImageInputError as exc:
             raise HTTPException(422, str(exc)) from None
         except Exception:  # noqa: BLE001 - translate optional model/runtime failures

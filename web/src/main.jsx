@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { readDrafts, saveDraft } from './draft';
 import Auth from './auth';
+import StudioAdjustments, { composeStudio, studioDefaults } from './studio-adjustments';
 import categories from './categories.json';
 import './style.css';
 
@@ -315,6 +316,9 @@ function App({ onLogout, accountId, plan, refresh }) {
   const [status, setStatus] = useState({ mode: '', ready: false });
   const originalUrl = usePreview(image);
   const studioUrl = usePreview(studio);
+  const [studioCutout, setStudioCutout] = useState(null);
+  const [studioSettings, setStudioSettings] = useState(studioDefaults);
+  const [adjustStudio, setAdjustStudio] = useState(false);
   const fileInput = useRef(null);
   const similarNotice = useRef(null);
   const [similarDraft, setSimilarDraft] = useState(false);
@@ -341,6 +345,8 @@ function App({ onLogout, accountId, plan, refresh }) {
     setImage(draft.image ?? null);
     setPhotoReplaced(draft.photoReplaced ?? false);
     setStudio(draft.studio ?? null);
+    setStudioCutout(draft.studioCutout ?? null);
+    setStudioSettings(draft.studioSettings ?? studioDefaults);
     setActiveId(draft.activeId ?? null);
   }
 
@@ -364,11 +370,11 @@ function App({ onLogout, accountId, plan, refresh }) {
     if (!draftReady || !draftId || activeId || restoringPhotos
       || pendingDrafts.current.has(draftId)) return;
     if (!image && !Object.keys(initialDetails).some(key => details[key] !== initialDetails[key])) return;
-    const record = { id: draftId, updatedAt: Date.now(), details, image, studio, photoReplaced };
+    const record = { id: draftId, updatedAt: Date.now(), details, image, studio, studioCutout, studioSettings, photoReplaced };
     setDrafts(items => [record, ...items.filter(item => item.id !== draftId)]);
     saveDraft(accountId, draftId, record)
       .then(() => setDraftError(false), () => setDraftError(true));
-  }, [accountId, draftReady, draftId, restoringPhotos, details, image, studio, activeId, photoReplaced]);
+  }, [accountId, draftReady, draftId, restoringPhotos, details, image, studio, studioCutout, studioSettings, activeId, photoReplaced]);
 
   async function deleteDraft(id) {
     try {
@@ -525,6 +531,9 @@ function App({ onLogout, accountId, plan, refresh }) {
     request.current?.abort();
     request.current = null;
     setStudio(null);
+    setStudioCutout(null);
+    setStudioSettings(studioDefaults);
+    setAdjustStudio(false);
     if (!keepListing) setActiveId(null);
     setPhotoReplaced(false);
     setBusy('');
@@ -619,6 +628,18 @@ function App({ onLogout, accountId, plan, refresh }) {
   const listingExhausted = !plan.paid && listingQuota.remaining === 0;
   const studioExhausted = !plan.paid && studioQuota.remaining === 0;
 
+  function updateStudioPhoto(photo) {
+    setStudio(photo);
+    if (!listing?.hasImage || photoReplaced) return;
+    const form = new FormData();
+    form.append('photo', photo, 'studio.png');
+    enqueueHistory(async () => {
+      await historyApi('PUT', '/' + listing.id + '/studio', form);
+      updateHistory(items => items.map(item => item.id === listing.id
+        ? { ...item, hasStudio: true } : item));
+    });
+  }
+
   async function generate(kind) {
     if (!image || busy || (kind === 'studio' ? studioExhausted : listingExhausted)) return;
     const controller = new AbortController();
@@ -628,22 +649,17 @@ function App({ onLogout, accountId, plan, refresh }) {
     setError(current => ({ ...current, [panel]: '' }));
     try {
       const response = await callApi(
-        kind === 'studio' ? '/api/studio' : '/api/listings',
+        kind === 'studio' ? '/api/studio?cutout=true' : '/api/listings',
         image, kind === 'listing' ? details : null, controller.signal,
       );
       const data = kind === 'studio' ? await response.blob() : await response.json();
       if (controller.signal.aborted) return;
       if (kind === 'studio') {
-        setStudio(data);
-        if (listing?.hasImage && !photoReplaced) {
-          const form = new FormData();
-          form.append('photo', data, 'studio.png');
-          enqueueHistory(async () => {
-            await historyApi('PUT', '/' + listing.id + '/studio', form);
-            updateHistory(items => items.map(item => item.id === listing.id
-              ? { ...item, hasStudio: true } : item));
-          });
-        }
+        const photo = await composeStudio(data, studioDefaults);
+        if (controller.signal.aborted) return;
+        setStudioCutout(data);
+        setStudioSettings(studioDefaults);
+        updateStudioPhoto(photo);
       } else {
         const { photo_mismatch: mismatch, ...result } = data;
         if (mismatch === true) setPhotoWarning({ image, details, result });
@@ -754,6 +770,11 @@ function App({ onLogout, accountId, plan, refresh }) {
       </div>
     </header>
     <main>
+      {adjustStudio && studioCutout && <StudioAdjustments cutout={studioCutout} settings={studioSettings}
+        onDismiss={() => setAdjustStudio(false)} onApply={(photo, settings) => {
+          updateStudioPhoto(photo);
+          setStudioSettings(settings);
+        }} />}
       {quotaNotice && <QuotaExhaustionDialog notice={quotaNotice}
         subscriptionUrl={plan.demoCheckout ? '#/checkout' : plan.purchaseUrl}
         onDismiss={() => setQuotaNotice(null)} />}
@@ -884,6 +905,8 @@ function App({ onLogout, accountId, plan, refresh }) {
             <div className="photo-actions">
               <Button icon={Sparkles} className="soft" disabled={studioExhausted || !!busy} waiting={busy === 'studio'}
                 onClick={() => generate('studio')}>{studio ? 'ساخت دوباره' : 'ساخت تصویر استودیویی'}</Button>
+              {studioCutout && <Button className="outline" disabled={!!busy}
+                onClick={() => setAdjustStudio(true)}>تنظیم تصویر</Button>}
               {studio && <Button icon={ArrowDownToLine} className="outline"
                 onClick={() => download(studio, 'studio.png')}>دانلود PNG</Button>}
               <Button className="plain" icon={ImagePlus} onClick={() => fileInput.current.click()}>تعویض عکس</Button>
