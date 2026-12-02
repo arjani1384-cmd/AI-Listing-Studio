@@ -587,3 +587,39 @@ def test_avatar_is_private_and_persists_across_login():
     assert CLIENT.post("/api/auth/logout").status_code == 204
     assert CLIENT.post("/api/auth/login", json=CREDENTIALS).status_code == 204
     assert CLIENT.get(path).content == uploaded.content
+
+
+def test_admin_reports_require_configured_account(monkeypatch):
+    monkeypatch.delenv("STUDIO_ADMIN_ACCOUNT_ID", raising=False)
+    path = "/api/admin/accounts"
+    assert TestClient(main.app).get(path).status_code == 401
+    assert CLIENT.get(path).status_code == 403
+    session = CLIENT.get("/api/auth/session").json()
+    assert session["isAdmin"] is False
+    account = session["accountId"]
+    monkeypatch.setenv("STUDIO_ADMIN_ACCOUNT_ID", str(account))
+    monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "1")
+    assert CLIENT.get("/api/auth/session").json()["isAdmin"] is True
+
+    response = CLIENT.get(path, params={"q": "OWNER"})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["accounts"] == [{"id": account, "username": CREDENTIALS["username"]}]
+    assert CLIENT.get(path, params={"q": "%"}).json()["accounts"] == []
+    assert CLIENT.get(f"{path}/999").status_code == 404
+
+    key = plans.reserve(account, "listing")
+    plans.finish(key, True, "هدفون")
+    order = CLIENT.post("/api/demo-orders").json()["id"]
+    assert CLIENT.post(f"/api/demo-orders/{order}/pay").status_code == 200
+    report = CLIENT.get(f"{path}/{account}").json()
+    assert report["paid"] is True
+    assert report["orders"][0]["id"] == order
+    assert report["orders"][0]["type"] == "demo"
+    assert report["quotas"]["listing"]["usage"][0]["title"] == "هدفون"
+    assert report["quotas"]["studio"]["usage"] == []
+
+    with TestClient(main.app) as other:
+        credentials = {**CREDENTIALS, "username": "another-owner"}
+        assert other.post("/api/auth/register", json=credentials).status_code == 204
+        assert other.get(f"{path}/{account}").status_code == 403

@@ -79,6 +79,10 @@ def current_session(request: Request) -> tuple[float, int, str] | None:
     return session if session and session[0] > monotonic() else None
 
 
+def is_admin(account_id: int) -> bool:
+    return os.getenv("STUDIO_ADMIN_ACCOUNT_ID", "").strip() == str(account_id)
+
+
 async def require_session(request: Request):
     session = current_session(request)
     if session is None:
@@ -140,6 +144,7 @@ def session_status(request: Request, response: Response):
         "authenticated": True,
         "guestHistoryCount": guest_history_count(guest) if guest is not None else 0,
         "accountId": account_id,
+        "isAdmin": is_admin(account_id),
         "username": username,
         **plans.allowance(account_id),
     }

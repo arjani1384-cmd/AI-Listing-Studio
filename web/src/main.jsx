@@ -147,6 +147,7 @@ function AccountMenu({ plan, onLogout }) {
         <input type="file" accept="image/jpeg,image/png,image/webp" disabled={saving} onChange={changeAvatar} />
       </label>
       {error && <p className="error" role="alert">{error}</p>}
+      {plan.isAdmin && <a className="button outline" href="#/admin">پنل مدیریت</a>}
       <Button className="plain" icon={LogOut} onClick={onLogout}>خروج از حساب</Button>
     </div>
   </details>;

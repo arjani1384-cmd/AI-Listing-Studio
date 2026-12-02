@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import Admin from './admin';
 import Checkout from './checkout';
 import { Camera, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 
@@ -23,7 +24,9 @@ export default function Auth({ children }) {
   const authRoute = setup || path === '#/login';
   const next = new URLSearchParams(query).get('next');
   const checkout = purchaseDestination(route);
-  const destination = checkout || purchaseDestination(next === 'checkout' ? '#/checkout' : next);
+  const adminRoute = route === '#/admin';
+  const destination = adminRoute || next === '#/admin' ? '#/admin' :
+    checkout || purchaseDestination(next === 'checkout' ? '#/checkout' : next);
   const returnQuery = destination ? '?next=' + encodeURIComponent(destination) : '';
 
   function replaceRoute(hash) {
@@ -111,6 +114,7 @@ export default function Auth({ children }) {
 
   if (session?.authenticated) {
     if (authRoute) return null;
+    if (adminRoute) return <Admin allowed={session.isAdmin} />;
     if (session.demoCheckout && checkout) {
       return <Checkout key={route} plan={session} refresh={checkSession}
         order={receiptRoute.exec(route)?.[1] || ''} />;
