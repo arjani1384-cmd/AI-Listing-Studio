@@ -55,7 +55,7 @@ def segmentation_session():
     return new_session("u2net", providers=["CPUExecutionProvider"])
 
 
-def studio_png(image: Image.Image) -> bytes:
+def studio_subject(image: Image.Image) -> Image.Image:
     from rembg import remove
 
     image = image.copy()
@@ -66,7 +66,17 @@ def studio_png(image: Image.Image) -> bytes:
     bounds = subject.getchannel("A").getbbox()
     if bounds is None:
         raise ImageInputError("سوژه در تصویر پیدا نشد. عکس واضح‌تری انتخاب کن.")
-    subject = subject.crop(bounds)
+    return subject.crop(bounds)
+
+
+def studio_cutout_png(image: Image.Image) -> bytes:
+    subject = studio_subject(image)
+    subject.thumbnail((800, 800), Image.Resampling.LANCZOS)
+    return encode(subject)
+
+
+def studio_png(image: Image.Image) -> bytes:
+    subject = studio_subject(image)
     subject.thumbnail((640, 640), Image.Resampling.LANCZOS)
     canvas = Image.new("RGBA", (800, 800), "#f5f4ef")
     canvas.alpha_composite(subject, ((800 - subject.width) // 2, (800 - subject.height) // 2))

@@ -788,3 +788,22 @@ def test_archive_thumbnail_uses_saved_photo():
     with Image.open(BytesIO(response.content)) as thumb:
         assert thumb.size == (96, 96)
     assert TestClient(main.app).get(path).status_code == 401
+
+
+def test_studio_cutout_preserves_alpha_and_consumes_one_generation(monkeypatch):
+    subject = Image.new("RGBA", (30, 20), (0, 0, 0, 0))
+    subject.putpixel((15, 10), (200, 30, 40, 255))
+    monkeypatch.setattr(images, "studio_subject", lambda _: subject.copy())
+    response = upload(path="/api/studio?cutout=true")
+    assert response.status_code == 200
+    with Image.open(BytesIO(response.content)) as cutout:
+        assert cutout.mode == "RGBA"
+        assert cutout.getpixel((0, 0))[3] == 0
+    session = CLIENT.get("/api/auth/session").json()
+    assert session["quotas"]["studio"]["remaining"] == 2
+
+    response = upload(path="/api/studio")
+    assert response.status_code == 200
+    with Image.open(BytesIO(response.content)) as photo:
+        assert photo.mode == "RGB"
+        assert photo.size == (800, 800)
