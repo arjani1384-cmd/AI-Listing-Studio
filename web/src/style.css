@@ -406,3 +406,18 @@ summary.account-avatar::-webkit-details-marker { display: none; }
 .account-upload input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .account-upload:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
 .account-popover .error { margin: 0; }
+
+.admin-page > h1 { margin-block: 18px; }
+.admin-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; }
+.admin-grid h2 { margin-block: 0 12px; }
+.admin-grid h3 { margin-block: 20px 8px; }
+.admin-accounts { list-style: none; padding: 0; display: grid; gap: 6px; }
+.admin-pagination, .admin-quotas { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.admin-quotas details { flex: 1 1 180px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+.admin-quotas summary { cursor: pointer; }
+.admin-table { overflow-x: auto; }
+.admin-table table { width: 100%; border-collapse: collapse; text-align: start; }
+.admin-table th, .admin-table td { padding: 8px; border-block-end: 1px solid var(--border); text-align: start; }
+@media (max-width: 700px) {
+  .admin-grid { grid-template-columns: minmax(0, 1fr); }
+}
