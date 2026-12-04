@@ -215,6 +215,64 @@ function Button({ icon: Icon, children, waiting, className = '', ...props }) {
   </button>;
 }
 
+function ListingExport({ listing }) {
+  const [variant, setVariant] = useState('full');
+  const [shortEdit, setShortEdit] = useState(null);
+  const [copyResult, setCopyResult] = useState(null);
+  const title = listing.title.trim();
+  const description = listing.description.trim();
+  const full = [title, description, listing.featureText.trim()].filter(Boolean).join('\n\n');
+  const firstLine = description.split(/\r?\n/, 1)[0].trim();
+  const excerpt = firstLine.length > 240
+    ? firstLine.slice(0, 240).replace(/\s+\S*$/, '').trimEnd() + '…'
+    : firstLine;
+  const suggestedShort = [title, excerpt].filter(Boolean).join('\n\n');
+  const preview = variant === 'short' ? shortEdit ?? suggestedShort : full;
+  const ready = Boolean(preview.trim());
+  const copyStatus = copyResult?.variant === variant && copyResult?.text === preview
+    ? copyResult.status : '';
+
+  async function copyListing() {
+    setCopyResult(null);
+    const copied = { variant, text: preview };
+    try {
+      await navigator.clipboard.writeText(preview);
+      setCopyResult({ ...copied, status: 'copied' });
+    } catch {
+      setCopyResult({ ...copied, status: 'failed' });
+    }
+  }
+
+  return <section className="listing-export" aria-labelledby="listing-export-title">
+    <h3 id="listing-export-title">پیش‌نمایش خروجی</h3>
+    <div className="listing-output-actions" role="group" aria-label="نسخهٔ خروجی">
+      <Button className="outline" aria-pressed={variant === 'full'}
+        onClick={() => { setVariant('full'); setCopyResult(null); }}>کامل</Button>
+      <Button className="outline" aria-pressed={variant === 'short'}
+        onClick={() => { setVariant('short'); setCopyResult(null); }}>کوتاه</Button>
+    </div>
+    <label>{variant === 'short' ? 'متن کوتاه قابل ویرایش' : 'متن کامل برای انتشار'}
+      <textarea rows={variant === 'short' ? 4 : 6} dir="auto" value={preview}
+        readOnly={variant === 'full'} onChange={event => {
+          setShortEdit(event.target.value);
+          setCopyResult(null);
+        }} />
+    </label>
+    {variant === 'short' && shortEdit !== null && <Button className="plain"
+      onClick={() => { setShortEdit(null); setCopyResult(null); }}>بازگردانی متن کوتاه پیشنهادی</Button>}
+    <div className="listing-output-actions">
+      <Button icon={ClipboardCopy} className="primary" disabled={!ready} onClick={copyListing}>کپی متن آگهی</Button>
+      <Button icon={ArrowDownToLine} className="outline" disabled={!ready}
+        onClick={() => download(new Blob([preview], { type: 'text/plain;charset=utf-8' }),
+          variant === 'short' ? 'listing-short.txt' : 'listing.txt')}>دانلود TXT</Button>
+    </div>
+    <div aria-live="polite">
+      {copyStatus === 'copied' && <p className="mode">متن آگهی کپی شد.</p>}
+      {copyStatus === 'failed' && <p className="error">کپی انجام نشد. متن را انتخاب کن یا فایل TXT را دانلود کن.</p>}
+    </div>
+  </section>;
+}
+
 function QuotaCounter({ icon: Icon, label, quota, paid }) {
   const exhausted = !paid && quota.remaining === 0;
   return <section className="quota-counter">
@@ -838,27 +896,7 @@ function App({ onLogout, accountId, plan, refresh }) {
     requestAnimationFrame(() => output.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
-  const listingText = listing ? [listing.title, listing.description, listing.featureText]
-    .map(part => part.trim()).filter(Boolean).join('\n\n') : '';
-  const [copyResult, setCopyResult] = useState(null);
-  const copyStatus = copyResult?.id === listing?.id && copyResult?.text === listingText
-    ? copyResult.status : '';
   const outputPhoto = !photoReplaced && !restoringPhotos ? studioUrl || originalUrl : '';
-
-  function saveListing() {
-    download(new Blob([listingText], { type: 'text/plain;charset=utf-8' }), 'listing.txt');
-  }
-
-  async function copyListing() {
-    setCopyResult(null);
-    const copied = { id: listing.id, text: listingText };
-    try {
-      await navigator.clipboard.writeText(listingText);
-      setCopyResult({ ...copied, status: 'copied' });
-    } catch {
-      setCopyResult({ ...copied, status: 'failed' });
-    }
-  }
 
   function field(name, label, placeholder, maxLength) {
     return <label>{label}<input
@@ -1167,15 +1205,7 @@ function App({ onLogout, accountId, plan, refresh }) {
             <label>ویژگی‌ها<textarea rows={3} placeholder="هر ویژگی را در یک خط بنویس."
               value={listing.featureText} maxLength={2000}
               onChange={event => editListing('featureText', event.target.value)} /></label>
-            <div className="listing-output-actions">
-              <Button icon={ClipboardCopy} className="primary" disabled={!listingText}
-                onClick={copyListing}>کپی متن آگهی</Button>
-              <Button icon={ArrowDownToLine} className="outline" onClick={saveListing}>دانلود TXT</Button>
-            </div>
-            <div aria-live="polite">
-              {copyStatus === 'copied' && <p className="mode">متن آگهی کپی شد.</p>}
-              {copyStatus === 'failed' && <p className="error">کپی انجام نشد. متن را انتخاب کن یا فایل TXT را دانلود کن.</p>}
-            </div>
+            <ListingExport key={listing.id} listing={listing} />
           </div>
         </div>}
       </section>
