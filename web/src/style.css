@@ -526,3 +526,10 @@ summary.account-avatar::-webkit-details-marker { display: none; }
 .listing-export h3 { margin: 0; font-size: 1rem; }
 .listing-export button[aria-pressed="true"] { border-color: var(--green); background: var(--soft); }
 .listing-export textarea[readonly] { background: #f5f8f5; }
+
+.admin-recent-orders { grid-column: 1 / -1; }
+.admin-orders-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; margin-block-end: 14px; }
+.admin-orders-heading h2 { margin: 0; }
+.admin-orders-heading label { min-width: min(100%, 170px); }
+.admin-order-account { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 4px; background: transparent; color: var(--green); font-weight: 700; cursor: pointer; }
+.admin-order-account:hover { text-decoration: underline; }

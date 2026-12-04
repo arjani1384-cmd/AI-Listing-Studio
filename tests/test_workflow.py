@@ -852,3 +852,29 @@ def test_server_drafts_sync_conflict_and_account_isolation():
     assert CLIENT.get(path).json() == []
     assert CLIENT.get(photo_path).status_code == 404
     assert CLIENT.put(draft_path, **request).status_code == 409
+
+
+def test_recent_admin_orders_are_private_and_filtered(monkeypatch):
+    monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "1")
+    account = CLIENT.get("/api/auth/session").json()["accountId"]
+    path = "/api/admin/orders"
+    assert TestClient(main.app).get(path).status_code == 401
+    monkeypatch.delenv("STUDIO_ADMIN_ACCOUNT_ID", raising=False)
+    assert CLIENT.get(path).status_code == 403
+    monkeypatch.setenv("STUDIO_ADMIN_ACCOUNT_ID", str(account))
+
+    paid = CLIENT.post("/api/demo-orders").json()["id"]
+    assert CLIENT.post(f"/api/demo-orders/{paid}/pay").status_code == 200
+    with TestClient(main.app) as other:
+        credentials = {**CREDENTIALS, "username": "recent-buyer"}
+        assert other.post("/api/auth/register", json=credentials).status_code == 204
+        pending = other.post("/api/demo-orders").json()["id"]
+        assert other.get(path).status_code == 403
+    response = CLIENT.get(path)
+    assert response.headers["cache-control"] == "no-store"
+    orders = response.json()["orders"]
+    assert [item["id"] for item in orders] == [pending, paid]
+    assert orders[0]["username"] == "recent-buyer"
+    assert orders[0]["type"] == "demo"
+    assert orders[1]["accountId"] == account
+    assert CLIENT.get(path, params={"status": "paid"}).json()["orders"] == [orders[1]]

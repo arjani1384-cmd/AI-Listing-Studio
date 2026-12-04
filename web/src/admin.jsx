@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import { ArrowLeft, ChevronLeft, CircleAlert, Clock, FileText, Image, Search, ShieldCheck, Users } from 'lucide-react';
 
@@ -101,11 +101,54 @@ function AccountReport({ id }) {
   </>;
 }
 
+function RecentOrders({ onAccount }) {
+  const [status, setStatus] = useState('all');
+  const [offset, setOffset] = useState(0);
+  const report = useReport('/api/admin/orders?' + new URLSearchParams({ status, offset }));
+  const orders = report?.data?.orders;
+
+  return <section className="panel admin-recent-orders" aria-labelledby="admin-orders-title">
+    <div className="admin-orders-heading">
+      <h2 id="admin-orders-title">آخرین سفارش‌ها</h2>
+      <label>وضعیت سفارش
+        <select value={status} onChange={event => {
+          setStatus(event.target.value);
+          setOffset(0);
+        }}>
+          <option value="all">همهٔ وضعیت‌ها</option>
+          {Object.entries(orderStates).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
+    </div>
+    {!report && <p role="status">در حال دریافت سفارش‌ها…</p>}
+    {report?.error && <p className="error" role="alert">{report.error}</p>}
+    {orders?.length ? <div className="admin-table"><table aria-labelledby="admin-orders-title">
+      <thead><tr><th>کاربر</th><th>مبلغ</th><th>وضعیت</th><th>نوع</th></tr></thead>
+      <tbody>{orders.map(order => <tr key={order.id}>
+        <td><button type="button" className="admin-order-account" onClick={() => onAccount(order.accountId)}>
+          <bdi>{order.username}</bdi><ChevronLeft size={14} aria-hidden="true" />
+        </button></td>
+        <td>{number.format(order.amount)} تومان</td>
+        <td><span className="admin-badge" data-status={order.status}>{orderStates[order.status] || order.status}</span></td>
+        <td>آزمایشی</td>
+      </tr>)}</tbody>
+    </table></div> : orders && <p>سفارشی با این وضعیت پیدا نشد.</p>}
+    <Pagination offset={offset} next={report?.data?.nextOffset} onChange={setOffset} />
+  </section>;
+}
+
 export default function Admin({ allowed }) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState(null);
+  const accountPanel = useRef(null);
+
+  function openOrderAccount(id) {
+    setSelected(id);
+    accountPanel.current?.focus({ preventScroll: true });
+    accountPanel.current?.scrollIntoView({ block: 'start' });
+  }
   const report = useReport(allowed ? '/api/admin/accounts?' + new URLSearchParams({ q: query.trim(), offset, status }) : null);
   const overview = useReport(allowed ? '/api/admin/accounts' : null);
 
@@ -163,12 +206,13 @@ export default function Admin({ allowed }) {
         </ul> : <p>کاربری پیدا نشد.</p>)}
         <Pagination offset={offset} next={report?.data?.nextOffset} onChange={value => { setOffset(value); setSelected(null); }} />
       </section>
-      <section className="panel" aria-label="جزئیات حساب">
+      <section className="panel" aria-label="جزئیات حساب" tabIndex={-1} ref={accountPanel}>
         {selected ? <AccountReport key={selected} id={selected} /> : <div className="admin-empty">
           <span className="admin-icon"><Users size={22} aria-hidden="true" /></span>
           <p>برای دیدن اشتراک و مصرف، یک حساب انتخاب کن.</p>
         </div>}
       </section>
+      <RecentOrders onAccount={openOrderAccount} />
     </div>}
   </main>;
 }
