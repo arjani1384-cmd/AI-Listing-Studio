@@ -522,7 +522,7 @@ summary.account-avatar::-webkit-details-marker { display: none; }
 .studio-swatch[aria-pressed="true"] { outline: 2px solid var(--green); outline-offset: 2px; }
 .studio-adjustments input[type="range"] { padding-inline: 0; accent-color: var(--green); }
 
-.listing-export { display: grid; gap: 10px; padding-block-start: 14px; border-block-start: 1px solid var(--border); }
+.listing-export { grid-column: 1 / -1; display: grid; gap: 10px; padding-block-start: 14px; border-block-start: 1px solid var(--border); }
 .listing-export h3 { margin: 0; font-size: 1rem; }
 .listing-export button[aria-pressed="true"] { border-color: var(--green); background: var(--soft); }
 .listing-export textarea[readonly] { background: #f5f8f5; }

@@ -1205,8 +1205,8 @@ function App({ onLogout, accountId, plan, refresh }) {
             <label>ویژگی‌ها<textarea rows={3} placeholder="هر ویژگی را در یک خط بنویس."
               value={listing.featureText} maxLength={2000}
               onChange={event => editListing('featureText', event.target.value)} /></label>
-            <ListingExport key={listing.id} listing={listing} />
           </div>
+          <ListingExport key={listing.id} listing={listing} />
         </div>}
       </section>
     </main>
