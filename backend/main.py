@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import admin, checkout, plans
+from . import admin, checkout, drafts, plans
 from .auth import require_session
 from .auth import router as auth_router
 from .history import router as history_router
@@ -28,6 +28,7 @@ app.include_router(checkout.router)
 protected = [Depends(require_session)]
 OTHER_QUOTA_REMAINING = "X-Other-Quota-Remaining"
 app.include_router(history_router, dependencies=protected)
+app.include_router(drafts.router, dependencies=protected)
 
 
 def provider_settings() -> tuple[str, str, str]:

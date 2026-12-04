@@ -807,3 +807,48 @@ def test_studio_cutout_preserves_alpha_and_consumes_one_generation(monkeypatch):
     with Image.open(BytesIO(response.content)) as photo:
         assert photo.mode == "RGB"
         assert photo.size == (800, 800)
+
+
+def test_server_drafts_sync_conflict_and_account_isolation():
+    from uuid import uuid4
+
+    path = "/api/drafts"
+    draft_path = f"{path}/{uuid4()}"
+    record = {"details": {"brand": "Sony"}, "updatedAt": 1}
+    request = {
+        "data": {"record": json.dumps(record)},
+        "files": {"original": ("photo.jpg", SAMPLE.read_bytes())},
+    }
+    assert CLIENT.put(draft_path, headers={"X-Draft-Account": "999"}, **request).status_code == 403
+    created = CLIENT.put(draft_path, **request)
+    assert created.status_code == 200
+    version = created.json()["version"]
+    photo_path = f"{draft_path}/photos/original"
+    with TestClient(main.app, cookies=dict(CLIENT.cookies)) as device:
+        (draft,) = device.get(path).json()
+        assert draft["version"] == version
+        assert draft["details"]["brand"] == "Sony"
+        assert device.get(photo_path, params={"version": version}).content == SAMPLE.read_bytes()
+        assert device.put(draft_path, **request).status_code == 409
+        request["data"]["record"] = json.dumps({**record, "version": version})
+        updated = device.put(draft_path, **request)
+        assert updated.status_code == 200
+        assert CLIENT.delete(draft_path, params={"version": version}).status_code == 409
+
+    with TestClient(main.app) as stranger:
+        assert stranger.get(path).status_code == 401
+        assert (
+            stranger.post(
+                "/api/auth/register", json={**CREDENTIALS, "username": "draft-stranger"}
+            ).status_code
+            == 204
+        )
+        assert stranger.get(path).json() == []
+        assert stranger.get(photo_path).status_code == 404
+
+    assert (
+        CLIENT.delete(draft_path, params={"version": updated.json()["version"]}).status_code == 204
+    )
+    assert CLIENT.get(path).json() == []
+    assert CLIENT.get(photo_path).status_code == 404
+    assert CLIENT.put(draft_path, **request).status_code == 409
