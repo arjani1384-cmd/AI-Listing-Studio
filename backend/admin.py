@@ -144,3 +144,33 @@ def account_report(account: int, offset: int = Query(0, ge=0)):
         ],
         "nextOffset": offset + PAGE_SIZE if len(orders) > PAGE_SIZE else None,
     }
+
+
+@router.get("/orders")
+def recent_orders(
+    status: Literal["all", "pending", "paid", "cancelled"] = "all",
+    offset: int = Query(0, ge=0),
+):
+    with history_db(registry=True) as db:
+        plans.tables(db)
+        rows = db.execute(
+            """SELECT o.id, a.id, a.username, o.amount, o.status
+               FROM demo_orders o JOIN accounts a ON a.id=o.account
+               WHERE ? = 'all' OR o.status = ?
+               ORDER BY o.rowid DESC LIMIT ? OFFSET ?""",
+            (status, status, PAGE_SIZE + 1, offset),
+        ).fetchall()
+    return {
+        "orders": [
+            {
+                "id": order,
+                "accountId": account,
+                "username": username,
+                "amount": amount,
+                "status": state,
+                "type": "demo",
+            }
+            for order, account, username, amount, state in rows[:PAGE_SIZE]
+        ],
+        "nextOffset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None,
+    }
