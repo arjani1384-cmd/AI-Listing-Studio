@@ -21,6 +21,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 COPY backend/ ./backend/
 COPY web/src/categories.json ./web/src/categories.json
 COPY --from=frontend /build/dist ./web/dist
+RUN chmod -R a+rX /app/backend /app/web
 
 USER 10001:10001
 EXPOSE 8000
