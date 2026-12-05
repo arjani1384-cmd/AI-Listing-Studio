@@ -31,6 +31,11 @@ app.include_router(history_router, dependencies=protected)
 app.include_router(drafts.router, dependencies=protected)
 
 
+@app.get("/healthz", include_in_schema=False)
+def health():
+    return {"status": "ok"}
+
+
 def provider_settings() -> tuple[str, str, str]:
     return (
         os.getenv("AI_PROVIDER", "groq").strip().lower(),
