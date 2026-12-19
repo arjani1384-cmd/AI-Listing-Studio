@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from . import admin, checkout, drafts, plans
-from .auth import require_session
+from .auth import configured_public_origin, require_session
 from .auth import router as auth_router
 from .history import router as history_router
 from .images import MAX_BYTES, ImageInputError, decode, studio_cutout_png, studio_png, vision_jpeg
@@ -21,6 +21,7 @@ from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing, ollama_
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
+configured_public_origin()  # Fail early if the external-origin configuration is invalid.
 app = FastAPI(title="AI Listing Studio")
 app.include_router(auth_router)
 app.include_router(admin.router)
