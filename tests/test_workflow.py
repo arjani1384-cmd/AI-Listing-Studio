@@ -366,7 +366,7 @@ def test_generation_quotas_are_independent(monkeypatch, first, second):
     assert all(entry["title"] is None for entry in quotas["studio"]["usage"])
 
 
-def test_failed_generation_does_not_consume_quota(monkeypatch):
+def test_failed_generation_does_not_consume_quota(monkeypatch, caplog):
     monkeypatch.setenv("AI_PROVIDER", "demo")
     for kind in ("listing", "studio"):
         assert generate_for(CLIENT, kind, b"invalid").status_code == 422
@@ -377,6 +377,13 @@ def test_failed_generation_does_not_consume_quota(monkeypatch):
     monkeypatch.setattr(main, "studio_png", unavailable)
     studio_failure = generate_for(CLIENT, "studio")
     assert studio_failure.status_code == 503
+    assert "model unavailable" not in studio_failure.text
+    assert any(
+        record.name == main.__name__
+        and record.getMessage() == "Studio image processing failed"
+        and record.exc_info is not None
+        for record in caplog.records
+    )
     assert main.OTHER_QUOTA_REMAINING not in studio_failure.headers
     monkeypatch.setenv("AI_PROVIDER", "groq")
     monkeypatch.delenv("GROQ_API_KEY", raising=False)

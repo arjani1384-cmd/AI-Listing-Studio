@@ -1,5 +1,6 @@
 """FastAPI entry point and production frontend serving."""
 
+import logging
 import os
 from pathlib import Path
 from typing import Annotated
@@ -19,6 +20,7 @@ from .history import router as history_router
 from .images import MAX_BYTES, ImageInputError, decode, studio_cutout_png, studio_png, vision_jpeg
 from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing, ollama_listing
 
+logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 configured_public_origin()  # Fail early if the external-origin configuration is invalid.
@@ -86,6 +88,7 @@ async def studio(request: Request, image: Annotated[UploadFile, File()], cutout:
         except ImageInputError as exc:
             raise HTTPException(422, str(exc)) from None
         except Exception:  # noqa: BLE001 - translate optional model/runtime failures
+            logger.exception("Studio image processing failed")
             raise HTTPException(
                 503,
                 "پردازش تصویر انجام نشد. در اجرای اول اتصال دانلود مدل را بررسی کن و دوباره تلاش کن.",

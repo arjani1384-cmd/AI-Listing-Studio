@@ -9,15 +9,21 @@ FROM python:3.11-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     LISTING_HISTORY_DB=/var/data/history.sqlite3 \
-    U2NET_HOME=/var/data/models \
+    U2NET_HOME=/opt/studio-models \
+    HOME=/home/studio \
+    OMP_NUM_THREADS=2 \
     STUDIO_DEMO_CHECKOUT=0
 
 WORKDIR /app
 COPY requirements.txt ./
-RUN apt-get update && apt-get install -y --no-install-recommends gosu && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends gosu libgomp1 && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir -r requirements.txt \
-    && mkdir -p /var/data/models \
-    && chown -R 10001:10001 /var/data
+    && mkdir -p /var/data/models /opt/studio-models /home/studio \
+    && chown -R 10001:10001 /var/data /opt/studio-models /home/studio
+
+# Cache and initialize the real CPU model at build time as the runtime user.
+# The persistent /var/data mount must not hide the packaged model.
+RUN gosu 10001:10001 python -c "from rembg import new_session; new_session('u2net', providers=['CPUExecutionProvider']); print('STUDIO_MODEL_READY=yes')"
 
 COPY backend/ ./backend/
 COPY web/src/categories.json ./web/src/categories.json

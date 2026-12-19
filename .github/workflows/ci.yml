@@ -32,3 +32,29 @@ jobs:
         run: python -m ruff check backend tests
       - name: Check formatting with Ruff
         run: python -m ruff format --check backend tests
+
+  docker-studio:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build production image with real CPU model
+        run: docker build --tag ai-listing-studio:ci .
+      - name: Test studio image generation offline as runtime user
+        run: |
+          docker run --rm --network none --user 10001:10001 --entrypoint python ai-listing-studio:ci -c '
+          from io import BytesIO
+          from pathlib import Path
+          from PIL import Image
+          from backend.images import decode, studio_cutout_png, studio_png
+          original = decode(Path("/app/web/dist/sample-headphones.jpg").read_bytes())
+          with Image.open(BytesIO(studio_cutout_png(original))) as cutout:
+              assert cutout.mode == "RGBA"
+              assert cutout.getchannel("A").getbbox() is not None
+              assert cutout.getchannel("A").getextrema()[0] < 255
+          with Image.open(BytesIO(studio_png(original))) as photo:
+              assert photo.mode == "RGB"
+              assert photo.size == (800, 800)
+          print("STUDIO_IMAGE_SMOKE_OK")
+          '
