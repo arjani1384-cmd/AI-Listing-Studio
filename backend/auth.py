@@ -8,6 +8,7 @@ from collections import deque
 from threading import Lock
 from time import monotonic
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from PIL import Image, ImageOps
@@ -94,9 +95,38 @@ async def require_session(request: Request):
         require_same_origin(request)
 
 
+def configured_public_origin() -> str | None:
+    """Return the trusted external origin, or None for local development."""
+    origin = os.getenv("STUDIO_PUBLIC_ORIGIN", "").strip()
+    if not origin:
+        return None
+    error = "STUDIO_PUBLIC_ORIGIN must be a canonical HTTPS origin without a path."
+    try:
+        parts = urlsplit(origin)
+        port = parts.port
+    except ValueError:
+        raise RuntimeError(error) from None
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or origin != f"https://{parts.netloc}"
+        or any(char.isspace() for char in origin)
+        or port == 0
+    ):
+        raise RuntimeError(error)
+    return origin
+
+
 def require_same_origin(request: Request):
     origin = request.headers.get("origin")
-    if origin and origin != f"{request.url.scheme}://{request.url.netloc}":
+    public_origin = configured_public_origin()
+    if public_origin is not None:
+        valid = origin == public_origin
+    else:
+        valid = not origin or origin == f"{request.url.scheme}://{request.url.netloc}"
+    if not valid:
         raise HTTPException(403, "مبدأ درخواست معتبر نیست.")
 
 
@@ -247,7 +277,7 @@ def start_session(request: Request, account_id: int, username: str):
         max_age=SESSION_SECONDS,
         httponly=True,
         samesite="strict",
-        secure=request.url.scheme == "https",
+        secure=configured_public_origin() is not None or request.url.scheme == "https",
     )
     return response
 
