@@ -25,4 +25,4 @@ RUN chmod -R a+rX /app/backend /app/web
 
 USER 10001:10001
 EXPOSE 8000
-CMD ["/bin/sh", "-c", "exec python -m uvicorn backend.main:app --host 0.0.0.0 --port \"${PORT:-8000}\""]
+CMD ["/bin/sh", "-c", "echo STORAGE_DIAGNOSTICS; id; ls -ld /var/data /var/data/models; if test -w /var/data && test -x /var/data; then echo STORAGE_WRITABLE=yes; else echo STORAGE_WRITABLE=no; fi; exec python -m uvicorn backend.main:app --host 0.0.0.0 --port \"${PORT:-8000}\""]
