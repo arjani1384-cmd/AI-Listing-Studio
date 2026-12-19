@@ -87,7 +87,7 @@ async def studio(request: Request, image: Annotated[UploadFile, File()], cutout:
             result = (studio_cutout_png if cutout else studio_png)(decode(data))
         except ImageInputError as exc:
             raise HTTPException(422, str(exc)) from None
-        except Exception:  # noqa: BLE001 - translate optional model/runtime failures
+        except Exception:  # Translate optional model/runtime failures.
             logger.exception("Studio image processing failed")
             raise HTTPException(
                 503,

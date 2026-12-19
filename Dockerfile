@@ -11,6 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     LISTING_HISTORY_DB=/var/data/history.sqlite3 \
     U2NET_HOME=/opt/studio-models \
     HOME=/home/studio \
+    NUMBA_CACHE_DIR=/home/studio/.cache/numba \
     OMP_NUM_THREADS=2 \
     STUDIO_DEMO_CHECKOUT=0
 
@@ -18,7 +19,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN apt-get update && apt-get install -y --no-install-recommends gosu libgomp1 && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir -r requirements.txt \
-    && mkdir -p /var/data/models /opt/studio-models /home/studio \
+    && mkdir -p /var/data/models /opt/studio-models /home/studio/.cache/numba \
     && chown -R 10001:10001 /var/data /opt/studio-models /home/studio
 
 # Cache and initialize the real CPU model at build time as the runtime user.
