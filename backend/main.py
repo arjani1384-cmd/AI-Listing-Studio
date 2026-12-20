@@ -3,6 +3,8 @@
 import logging
 import os
 from pathlib import Path
+from threading import Lock
+from time import perf_counter
 from typing import Annotated
 
 import httpx
@@ -21,6 +23,7 @@ from .images import MAX_BYTES, ImageInputError, decode, studio_cutout_png, studi
 from .listings import DEFAULT_MODEL, Seller, demo_listing, groq_listing, ollama_listing
 
 logger = logging.getLogger(__name__)
+_studio_gate = Lock()
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 configured_public_origin()  # Fail early if the external-origin configuration is invalid.
@@ -83,18 +86,37 @@ async def studio(request: Request, image: Annotated[UploadFile, File()], cutout:
     def generate():
         reservation = plans.reserve(request.state.account, "studio")
         result = None
+        acquired = False
+        started = perf_counter()
         try:
-            result = (studio_cutout_png if cutout else studio_png)(decode(data))
-        except ImageInputError as exc:
-            raise HTTPException(422, str(exc)) from None
-        except Exception:  # Translate optional model/runtime failures.
-            logger.exception("Studio image processing failed")
-            raise HTTPException(
-                503,
-                "پردازش تصویر انجام نشد. در اجرای اول اتصال دانلود مدل را بررسی کن و دوباره تلاش کن.",
-            ) from None
+            acquired = _studio_gate.acquire(blocking=False)
+            if not acquired:
+                raise HTTPException(
+                    503,
+                    'سرور مشغول است. دوباره تلاش کن.',
+                    headers={"Retry-After": "3"},
+                )
+
+            try:
+                result = (studio_cutout_png if cutout else studio_png)(decode(data))
+            except ImageInputError as exc:
+                raise HTTPException(422, str(exc)) from None
+            except Exception:
+                logger.exception("Studio image processing failed")
+                raise HTTPException(
+                    503,
+                    "پردازش تصویر انجام نشد. در اجرای اول اتصال دانلود مدل را بررسی کن و دوباره تلاش کن.",
+                ) from None
         finally:
-            other_remaining = plans.finish(reservation, result is not None)
+            try:
+                other_remaining = plans.finish(reservation, result is not None)
+            finally:
+                if acquired:
+                    _studio_gate.release()
+                    logger.info(
+                        "Studio processing duration: %.3fs",
+                        perf_counter() - started,
+                    )
         return result, other_remaining
 
     result, other_remaining = await run_in_threadpool(generate)
