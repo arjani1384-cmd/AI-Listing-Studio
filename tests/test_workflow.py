@@ -885,3 +885,55 @@ def test_recent_admin_orders_are_private_and_filtered(monkeypatch):
     assert orders[0]["type"] == "demo"
     assert orders[1]["accountId"] == account
     assert CLIENT.get(path, params={"status": "paid"}).json()["orders"] == [orders[1]]
+
+
+def test_studio_busy_request_does_not_consume_quota(monkeypatch):
+    started = Event()
+    release = Event()
+
+    def slow_studio(_):
+        started.set()
+        assert release.wait(timeout=10)
+        return b"png"
+
+    monkeypatch.setattr(main, "studio_png", slow_studio)
+
+    assert remaining_quotas(CLIENT) == {
+        "listing": 3,
+        "studio": 3,
+    }
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        running = pool.submit(generate_for, CLIENT, "studio")
+
+        try:
+            assert started.wait(timeout=10)
+
+            busy = generate_for(CLIENT, "studio")
+
+            assert busy.status_code == 503
+            assert busy.headers["Retry-After"] == "3"
+            assert main.OTHER_QUOTA_REMAINING not in busy.headers
+
+            assert remaining_quotas(CLIENT) == {
+                "listing": 3,
+                "studio": 2,
+            }
+        finally:
+            release.set()
+
+        assert running.result(timeout=10).status_code == 200
+
+    assert remaining_quotas(CLIENT) == {
+        "listing": 3,
+        "studio": 2,
+    }
+
+    monkeypatch.setattr(main, "studio_png", lambda _: b"png")
+
+    assert generate_for(CLIENT, "studio").status_code == 200
+
+    assert remaining_quotas(CLIENT) == {
+        "listing": 3,
+        "studio": 1,
+    }

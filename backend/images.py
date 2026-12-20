@@ -1,5 +1,6 @@
 """Validate uploads and produce studio images in memory."""
 
+import os
 from functools import lru_cache
 from io import BytesIO
 from threading import Lock
@@ -50,9 +51,25 @@ def vision_jpeg(image: Image.Image) -> bytes:
 
 @lru_cache(maxsize=1)
 def segmentation_session():
+    import onnxruntime as ort
     from rembg import new_session
 
-    return new_session("u2net", providers=["CPUExecutionProvider"])
+    threads = int(os.getenv("STUDIO_ONNX_THREADS", "2"))
+    if not 1 <= threads <= 16:
+        raise ValueError("STUDIO_ONNX_THREADS must be between 1 and 16")
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = threads
+    options.inter_op_num_threads = 1
+    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    options.enable_cpu_mem_arena = False
+    options.enable_mem_pattern = False
+
+    return new_session(
+        "u2net",
+        sess_opts=options,
+        providers=["CPUExecutionProvider"],
+    )
 
 
 def studio_subject(image: Image.Image) -> Image.Image:
@@ -62,7 +79,7 @@ def studio_subject(image: Image.Image) -> Image.Image:
     image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
     with _session_lock:
         session = segmentation_session()
-    subject = remove(image, session=session).convert("RGBA")
+        subject = remove(image, session=session).convert("RGBA")
     bounds = subject.getchannel("A").getbbox()
     if bounds is None:
         raise ImageInputError("سوژه در تصویر پیدا نشد. عکس واضح‌تری انتخاب کن.")
