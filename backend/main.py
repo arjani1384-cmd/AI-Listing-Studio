@@ -93,7 +93,7 @@ async def studio(request: Request, image: Annotated[UploadFile, File()], cutout:
             if not acquired:
                 raise HTTPException(
                     503,
-                    'سرور مشغول است. دوباره تلاش کن.',
+                    "سرور مشغول است. دوباره تلاش کن.",
                     headers={"Retry-After": "3"},
                 )
 
