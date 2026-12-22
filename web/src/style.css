@@ -533,3 +533,50 @@ summary.account-avatar::-webkit-details-marker { display: none; }
 .admin-orders-heading label { min-width: min(100%, 170px); }
 .admin-order-account { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 4px; background: transparent; color: var(--green); font-weight: 700; cursor: pointer; }
 .admin-order-account:hover { text-decoration: underline; }
+
+
+/* Image upload feedback */
+.image-upload-status {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: #f5f7f1;
+  color: var(--green);
+}
+.image-upload-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.image-upload-label svg {
+  flex-shrink: 0;
+}
+.image-upload-status small {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+}
+.image-upload-track {
+  height: 5px;
+  margin-top: 12px;
+  border-radius: 8px;
+  background: #dce6de;
+  overflow: hidden;
+  direction: ltr;
+}
+.image-upload-track span {
+  display: block;
+  width: 35%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--green);
+  animation: image-upload-motion 1.3s ease-in-out infinite alternate;
+}
+@keyframes image-upload-motion {
+  from { transform: translateX(0); }
+  to { transform: translateX(185%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .image-upload-track span { animation: none; }
+}

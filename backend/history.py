@@ -35,6 +35,9 @@ class HistoryItem(BaseModel):
     title: Annotated[str, Field(max_length=270)]
     description: Annotated[str, Field(max_length=3000)]
     featureText: Annotated[str, Field(max_length=2000)]
+    missing_information: list[Annotated[str, Field(max_length=300)]] = Field(
+        default_factory=list, max_length=5
+    )
     details: SavedSeller | None = None
     hasImage: bool = False
     hasStudio: bool = False

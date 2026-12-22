@@ -93,6 +93,7 @@ def test_groq_packet_ignores_provider_price(monkeypatch):
     assert response.status_code == 200
     assert response.json()["features"] == ["رنگ مشکی"]
     assert "price" not in response.json()
+    assert response.json()["missing_information"]
 
 
 def test_transform_limits_ai_dimensions_and_strips_metadata():
@@ -139,11 +140,13 @@ def test_seller_identity_and_notes_control_listing_copy():
         seller,
     )
 
-    assert result["title"] == "کیف لپ‌تاپ CAT C33835XL"
+    assert result["title"] == "کیف لپ‌تاپ CAT C33835XL دست‌دوم"
     assert result["description"] == (
-        "کیف لپ‌تاپ CAT C33835XL برای فروش عرضه می‌شود.\nوضعیت: دست‌دوم.\nبند اصلی همراه کیف است."
+        "کیف لپ‌تاپ CAT C33835XL به‌صورت دست‌دوم برای فروش عرضه می‌شود.\n"
+        "رنگ ظاهری کالا در عکس مشکی است.\nبند اصلی همراه کیف است."
     )
     assert result["features"] == ["رنگ مشکی", "جیب زیپ‌دار"]
+    assert result["missing_information"] == []
 
 
 def test_sqlite_history_migration_edit_and_delete(monkeypatch, tmp_path):
@@ -259,7 +262,8 @@ def test_local_provider_analyzes_photo_without_market_price(monkeypatch):
 
     monkeypatch.setattr(httpx.Client, "post", mock_chat)
     result = upload().json()
-    assert "رنگ آبی" in result["features"]
+    # A mismatched photo is not evidence about the seller's product.
+    assert result["features"] == []
     assert result["photo_mismatch"] is True
 
 
@@ -715,10 +719,13 @@ def test_category_picker_validates_and_persists_hierarchy(monkeypatch):
         "title": result.json()["title"],
         "description": result.json()["description"],
         "featureText": "",
+        "missing_information": result.json()["missing_information"],
         "details": picked,
     }
     assert CLIENT.post("/api/history", json=[item]).status_code == 204
-    saved = CLIENT.get("/api/history").json()[0]["details"]
+    record = CLIENT.get("/api/history").json()[0]
+    assert record["missing_information"] == result.json()["missing_information"]
+    saved = record["details"]
     assert saved["categoryGroup"] == "digital"
     assert saved["categoryType"] == "phone"
     assert saved["category"] == "گوشی موبایل"
