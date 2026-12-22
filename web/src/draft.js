@@ -52,8 +52,8 @@ export async function saveDraft(accountId, id, draft) {
   });
 }
 
-export async function listServerDrafts() {
-  const response = await fetch('/api/drafts', { cache: 'no-store' });
+export async function listServerDrafts(signal) {
+  const response = await fetch('/api/drafts', { cache: 'no-store', signal });
   if (!response.ok) throw new Error('Draft list unavailable');
   return response.json();
 }
@@ -74,33 +74,39 @@ export async function readServerDraft(record) {
     studio, studioCutout };
 }
 
-export async function syncServerDraft(accountId, record, version) {
+export async function syncServerDraft(accountId, record, version, signal) {
   const base = `/api/drafts/${record.id}`;
   const headers = { 'X-Draft-Account': String(accountId) };
   if (record.deleted) {
     const response = await fetch(version ? base + '?version=' + encodeURIComponent(version) : base,
-      { method: 'DELETE', headers });
+      { method: 'DELETE', headers, signal });
     if (response.status === 409) {
       const error = new Error('Draft conflict');
       error.conflict = true;
       throw error;
     }
-    if (!response.ok) throw new Error('Draft deletion failed');
+    if (!response.ok) throw draftFailure(response, 'Draft deletion failed');
     return null;
   }
   const form = new FormData();
   form.append('record', JSON.stringify({
-    details: record.details, studioSettings: record.studioSettings, updatedAt: record.updatedAt, version,
+    details: record.details, studioSettings: record.studioSettings, updatedAt: record.updatedAt, version, writeVersion: record.writeVersion,
   }));
   if (record.image) form.append('original', record.image);
   if (record.studio) form.append('studio', record.studio, 'studio.png');
   if (record.studioCutout) form.append('cutout', record.studioCutout, 'cutout.png');
-  const response = await fetch(base, { method: 'PUT', headers, body: form });
+  const response = await fetch(base, { method: 'PUT', headers, body: form, signal });
   if (response.status === 409) {
     const error = new Error('Draft conflict');
     error.conflict = true;
     throw error;
   }
-  if (!response.ok) throw new Error('Draft save failed');
+  if (!response.ok) throw draftFailure(response, 'Draft save failed');
   return (await response.json()).version;
+}
+
+function draftFailure(response, message) {
+  const error = new Error(message);
+  error.retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+  return error;
 }

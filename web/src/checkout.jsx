@@ -70,3 +70,41 @@ export default function Checkout({plan, refresh, order}) {
     </section>
   </main>;
 }
+
+
+// Public plan information is available even when the demonstration payment
+// service is disabled. Never create a demo order from this component.
+export function Subscription({ plan }) {
+  const price = plan.amount.toLocaleString('fa-IR');
+  const purchaseUrl = typeof plan.purchaseUrl === 'string' && /^https:\/\//i.test(plan.purchaseUrl)
+    ? plan.purchaseUrl : '';
+  return <main className="billing-page">
+    <nav aria-label="مسیر اشتراک"><a href="#"><ArrowRight size={17}/> استودیو آگهی</a></nav>
+    <section className="billing-card" aria-labelledby="subscription-title">
+      <header className="billing-head">
+        <span className="billing-symbol"><CreditCard size={28} aria-hidden="true"/></span>
+        <h1 id="subscription-title">اشتراک استودیو</h1>
+        <p>{plan.paid ? 'اشتراک فعال' : 'حساب رایگان'}</p>
+      </header>
+      <div className="billing-body">
+        {plan.paid && <p role="status">معتبر تا {new Date(plan.until * 1000).toLocaleDateString('fa-IR', {dateStyle:'long'})}</p>}
+        <h2>حساب رایگان</h2>
+        <dl>
+          <div><dt>تولید آگهی</dt><dd>{plan.quotas.listing.limit.toLocaleString('fa-IR')} بار</dd></div>
+          <div><dt>تصویر استودیویی</dt><dd>{plan.quotas.studio.limit.toLocaleString('fa-IR')} بار</dd></div>
+        </dl>
+        <h2>اشتراک حرفه‌ای</h2>
+        <dl>
+          <div><dt>مدت اعتبار</dt><dd>۳۰ روز</dd></div>
+          <div><dt>امکانات</dt><dd>ساخت نامحدود آگهی و عکس استودیویی</dd></div>
+          <div className="billing-total"><dt>قیمت</dt><dd>{price} تومان</dd></div>
+        </dl>
+        {!purchaseUrl && <p role="status">پرداخت آنلاین هنوز فعال نیست. برای تهیه یا تمدید اشتراک با مدیر استودیو تماس بگیر.</p>}
+        <div className="billing-actions">
+          {purchaseUrl && <a className="button primary" href={purchaseUrl}>{plan.paid ? 'تمدید اشتراک' : 'خرید اشتراک'}</a>}
+          <a className={'button ' + (purchaseUrl ? 'outline' : 'primary')} href="#">بازگشت به استودیو</a>
+        </div>
+      </div>
+    </section>
+  </main>;
+}
