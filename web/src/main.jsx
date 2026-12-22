@@ -384,6 +384,8 @@ function App({ onLogout, accountId, plan, refresh }) {
   const missingImage = validateListing && !image;
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState({ mode: '', ready: false });
+  const [pendingImage, setPendingImage] = useState(null);
+  const pendingImageUrl = usePreview(pendingImage);
   const originalUrl = usePreview(image);
   const studioUrl = usePreview(studio);
   const [studioCutout, setStudioCutout] = useState(null);
@@ -410,6 +412,7 @@ function App({ onLogout, accountId, plan, refresh }) {
   }, []);
 
   function restoreDraft(draft) {
+    setPendingImage(null);
     loadedDraft.current = draft;
     if (draft.version) draftVersions.current.set(draft.id, draft.version);
     setDraftId(draft.id);
@@ -707,6 +710,7 @@ function App({ onLogout, accountId, plan, refresh }) {
   }
 
   function clearOutputs({ keepListing = false } = {}) {
+    setPendingImage(null);
     if (!keepListing) setSimilarDraft(false);
     request.current?.abort();
     request.current = null;
@@ -728,24 +732,58 @@ function App({ onLogout, accountId, plan, refresh }) {
       setError(current => ({ ...current, image: 'یک تصویر JPEG، PNG یا WebP سالم تا ۱۰ مگابایت انتخاب کن.' }));
       return;
     }
+
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    setPendingImage(file);
+    setError(current => ({ ...current, image: '' }));
     setBusy('validate-image');
+
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 45000);
+
     try {
       await callApi('/api/images/validate', file, null, controller.signal);
-      if (request.current !== controller) return;
+      if (request.current !== controller || controller.signal.aborted) return;
       clearOutputs({ keepListing: true });
       setPhotoReplaced(true);
       setImage(file);
     } catch (failure) {
-      if (!controller.signal.aborted) setError(current => ({ ...current, image: failure.message }));
+      if (request.current !== controller) return;
+      if (timedOut) {
+        setError(current => ({
+          ...current,
+          image: 'ارتباط با سرور بیش از حد طول کشید. دوباره تلاش کن.'
+        }));
+      } else if (!controller.signal.aborted) {
+        setError(current => ({
+          ...current,
+          image: failure instanceof TypeError
+            ? 'ارتباط با سرور برقرار نشد. دوباره تلاش کن.'
+            : failure.message
+        }));
+      }
     } finally {
+      window.clearTimeout(timeout);
       if (request.current === controller) {
         request.current = null;
         setBusy('');
       }
     }
+  }
+
+  function cancelImageUpload() {
+    if (busy === 'validate-image') {
+      request.current?.abort();
+      request.current = null;
+      setBusy('');
+    }
+    setPendingImage(null);
+    setError(current => ({ ...current, image: '' }));
   }
 
   function reset() {
@@ -821,7 +859,7 @@ function App({ onLogout, accountId, plan, refresh }) {
   }
 
   async function generate(kind) {
-    if (!image || busy || (kind === 'studio' ? studioExhausted : listingExhausted)) return;
+    if (!image || pendingImage || busy || (kind === 'studio' ? studioExhausted : listingExhausted)) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(kind);
@@ -1060,7 +1098,31 @@ function App({ onLogout, accountId, plan, refresh }) {
               event.target.value = '';
             }}
           />
-          {image ? <>
+          {pendingImage ? <>
+            <div className="preview-grid">
+              <figure>
+                <img src={pendingImageUrl || undefined} alt="پیش‌نمایش تصویر انتخاب‌شده" />
+                <figcaption>پیش‌نمایش تصویر — در انتظار تأیید</figcaption>
+              </figure>
+            </div>
+            {busy === 'validate-image' && <div className="image-upload-status" role="status">
+              <div className="image-upload-label">
+                <LoaderCircle className="spin" size={20} />
+                <strong>در حال ارسال و بررسی تصویر...</strong>
+              </div>
+              <div className="image-upload-track" aria-hidden="true"><span /></div>
+              <small>لطفاً تا پایان بررسی منتظر بمان.</small>
+            </div>}
+            <div className="photo-actions">
+              {busy !== 'validate-image' && <Button className="soft" disabled={!!busy}
+                onClick={() => selectImage(pendingImage)}>تلاش مجدد</Button>}
+              <Button className="outline" onClick={cancelImageUpload}>
+                {busy === 'validate-image' ? 'لغو آپلود' : 'انصراف'}
+              </Button>
+              <Button className="plain" icon={ImagePlus}
+                onClick={() => fileInput.current.click()}>انتخاب عکس دیگر</Button>
+            </div>
+          </> : image ? <>
             <div className={`preview-grid ${studioUrl ? 'comparison' : ''}`}>
               <figure><img src={originalUrl || undefined} alt="عکس اصلی محصول" /><figcaption>عکس اصلی</figcaption></figure>
               {studioUrl && <figure><img src={studioUrl} alt="تصویر استودیویی محصول" /><figcaption>تصویر استودیویی</figcaption></figure>}
@@ -1105,7 +1167,7 @@ function App({ onLogout, accountId, plan, refresh }) {
           <form noValidate onSubmit={event => {
             event.preventDefault();
             setValidateListing(true);
-            if (image && validCategory && details.condition && !pendingListing) generate('listing');
+            if (image && !pendingImage && validCategory && details.condition && !pendingListing) generate('listing');
           }}>
             <div className="form-grid">
               <label>
@@ -1177,7 +1239,7 @@ function App({ onLogout, accountId, plan, refresh }) {
                 </div>
               </div>
             </div>}
-            <button type="submit" className="button primary full" disabled={listingExhausted || !!busy || historyLoading || !status.ready || !!pendingListing}>
+            <button type="submit" className="button primary full" disabled={listingExhausted || !!busy || !!pendingImage || historyLoading || !status.ready || !!pendingListing}>
               {busy === 'listing' ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={18} />}
               {busy === 'listing' ? 'در حال ساخت آگهی' : listing ? 'تولید دوباره و جایگزینی متن' : 'تولید آگهی'}
             </button>
