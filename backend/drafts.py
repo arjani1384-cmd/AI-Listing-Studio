@@ -34,6 +34,7 @@ class DraftInput(BaseModel):
     updatedAt: int = Field(ge=0, le=8_640_000_000_000_000)
     studioSettings: StudioSettings | None = None
     version: UUID | None = None
+    writeVersion: UUID | None = None
 
 
 def prepare(db):
@@ -88,14 +89,17 @@ def put_draft(
     original_bytes, original_type = read_photo(original) if original else (None, None)
     studio_bytes = read_photo(studio, studio=True)[0] if studio else None
     cutout_bytes = read_photo(cutout, studio=True)[0] if cutout else None
-    version = str(uuid4())
-    payload = draft.model_dump_json(exclude={"version"})
+    version = str(draft.writeVersion or uuid4())
+    payload = draft.model_dump_json(exclude={"version", "writeVersion"})
     with history_db() as db:
         prepare(db)
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
             "SELECT version, payload IS NOT NULL FROM listing_drafts WHERE id=?", (str(draft_id),)
         ).fetchone()
+        # Replaying an interrupted upload is safe: never rewrite a committed version.
+        if draft.writeVersion and row and row[1] and row[0] == version:
+            return {"version": version}
         if (row and (not row[1] or row[0] != str(draft.version))) or (not row and draft.version):
             raise HTTPException(409, "پیش‌نویس در دستگاه دیگری تغییر کرده.")
         db.execute(

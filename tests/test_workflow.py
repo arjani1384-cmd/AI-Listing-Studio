@@ -868,6 +868,39 @@ def test_server_drafts_sync_conflict_and_account_isolation():
     assert CLIENT.put(draft_path, **request).status_code == 409
 
 
+def test_draft_replay_after_lost_response_preserves_version_and_data():
+    from uuid import uuid4
+
+    draft_path = f"/api/drafts/{uuid4()}"
+    token = str(uuid4())
+    record = {"details": {"brand": "Sony"}, "updatedAt": 1, "writeVersion": token}
+
+    def put(payload, image=None):
+        if image is None:
+            image = SAMPLE.read_bytes()
+        return CLIENT.put(
+            draft_path,
+            data={"record": json.dumps(payload)},
+            files={"original": ("photo.jpg", image)},
+        )
+
+    assert put(record).json()["version"] == token
+    assert put(record).json()["version"] == token
+    assert put(record, b"invalid").status_code == 422
+    changed = {**record, "details": {"brand": "Changed"}}
+    assert put(changed).json()["version"] == token
+    (item,) = CLIENT.get("/api/drafts").json()
+    assert item["details"]["brand"] == "Sony"
+    assert "writeVersion" not in item
+    next_token = str(uuid4())
+    newer = {**changed, "version": token, "writeVersion": next_token}
+    assert put(newer).json()["version"] == next_token
+    assert put(record).status_code == 409
+    assert CLIENT.delete(draft_path, params={"version": token}).status_code == 409
+    assert CLIENT.delete(draft_path, params={"version": next_token}).status_code == 204
+    assert put(newer).status_code == 409
+
+
 def test_recent_admin_orders_are_private_and_filtered(monkeypatch):
     monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "1")
     account = CLIENT.get("/api/auth/session").json()["accountId"]
@@ -944,3 +977,76 @@ def test_studio_busy_request_does_not_consume_quota(monkeypatch):
         "listing": 3,
         "studio": 1,
     }
+
+
+def test_image_endpoints_do_not_depend_on_prevalidation(monkeypatch):
+    """The browser can skip /validate; every upload endpoint remains authoritative."""
+    from uuid import uuid4
+
+    monkeypatch.setenv("AI_PROVIDER", "demo")
+    item = {
+        "id": str(uuid4()),
+        "createdAt": 1,
+        "title": "عنوان",
+        "description": "متن",
+        "featureText": "",
+        "details": DETAILS,
+    }
+    draft = {"details": DETAILS, "updatedAt": 1}
+    valid = SAMPLE.read_bytes()
+    invalid = b"not an image"
+    for content in (invalid, images.encode(Image.new("RGB", (4, 4)), "BMP")):
+        assert upload(content).status_code == 422
+        assert upload(content, "/api/studio?cutout=true").status_code == 422
+        assert (
+            CLIENT.post(
+                "/api/history/with-photos",
+                data={"record": json.dumps(item)},
+                files={"original": ("fake.jpg", content)},
+            ).status_code
+            == 422
+        )
+        assert (
+            CLIENT.post(
+                "/api/history/with-photos",
+                data={"record": json.dumps(item)},
+                files={"original": ("valid.jpg", valid), "studio": ("fake.png", content)},
+            ).status_code
+            == 422
+        )
+        for field in ("original", "studio", "cutout"):
+            assert (
+                CLIENT.put(
+                    f"/api/drafts/{uuid4()}",
+                    data={"record": json.dumps(draft)},
+                    files={field: ("fake.png", content)},
+                ).status_code
+                == 422
+            )
+        assert (
+            CLIENT.put("/api/auth/avatar", files={"image": ("fake.jpg", content)}).status_code
+            == 422
+        )
+
+    # Pixel limit must still be enforced even with a valid image format.
+    monkeypatch.setattr(images, "MAX_PIXELS", 1)
+    assert upload(valid).status_code == 422
+    assert upload(valid, "/api/studio?cutout=true").status_code == 422
+    assert CLIENT.get("/api/history").json() == []
+    assert CLIENT.get("/api/drafts").json() == []
+    quotas = CLIENT.get("/api/auth/session").json()["quotas"]
+    assert quotas["listing"]["remaining"] == quotas["studio"]["remaining"] == 3
+
+
+def test_public_subscription_information_does_not_enable_demo_payment(monkeypatch):
+    monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "1")
+    order = CLIENT.post("/api/demo-orders").json()["id"]
+    monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "0")
+    session = CLIENT.get("/api/auth/session").json()
+    assert session["demoCheckout"] is False
+    assert session["amount"] == 99000
+    assert session["paid"] is False
+    assert CLIENT.post("/api/demo-orders").status_code == 404
+    assert CLIENT.get(f"/api/demo-orders/{order}").status_code == 404
+    assert CLIENT.post(f"/api/demo-orders/{order}/pay").status_code == 404
+    assert CLIENT.get("/api/auth/session").json()["paid"] is False

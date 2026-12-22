@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Admin from './admin';
-import Checkout from './checkout';
+import Checkout, { Subscription } from './checkout';
 import { Camera, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 
 const receiptRoute = /^#\/receipt\/([a-f0-9]{32})$/;
@@ -115,9 +115,12 @@ export default function Auth({ children }) {
   if (session?.authenticated) {
     if (authRoute) return null;
     if (adminRoute) return <Admin allowed={session.isAdmin} />;
-    if (session.demoCheckout && checkout) {
-      return <Checkout key={route} plan={session} refresh={checkSession}
-        order={receiptRoute.exec(route)?.[1] || ''} />;
+    if (checkout) {
+      if (session.demoCheckout === true) {
+        return <Checkout key={route} plan={session} refresh={checkSession}
+          order={receiptRoute.exec(route)?.[1] || ''} />;
+      }
+      return <Subscription plan={session} />;
     }
     return <>
       {error && <p className="auth-notice error" role="alert">{error}</p>}
