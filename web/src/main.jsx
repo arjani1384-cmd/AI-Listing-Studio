@@ -1267,6 +1267,11 @@ function App({ onLogout, accountId, plan, refresh }) {
             <label>ویژگی‌ها<textarea rows={3} placeholder="هر ویژگی را در یک خط بنویس."
               value={listing.featureText} maxLength={2000}
               onChange={event => editListing('featureText', event.target.value)} /></label>
+            {!!listing.missing_information?.length && <aside className="extra" aria-label="اطلاعات نیازمند تأیید">
+              <strong>اطلاعات نیازمند تأیید</strong>
+              <ul>{listing.missing_information.map(question => <li key={question}>{question}</li>)}</ul>
+              <p className="mode">این موارد در متن قابل انتشار قرار نمی‌گیرند.</p>
+            </aside>}
           </div>
           <ListingExport key={listing.id} listing={listing} />
         </div>}
