@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import time
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from io import BytesIO
@@ -9,12 +10,13 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .images import MAX_BYTES, ImageInputError, decode, encode
 from .listings import Seller
+from .transfers import resolve_upload
 
 router = APIRouter(prefix="/api/history")
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +34,8 @@ class SavedSeller(Seller):
 class HistoryItem(BaseModel):
     id: UUID
     createdAt: Annotated[int, Field(ge=0, le=8_640_000_000_000_000)]
+    # Older records do not have this field. Keep their creation dates intact.
+    updatedAt: Annotated[int, Field(ge=0, le=8_640_000_000_000_000)] | None = None
     title: Annotated[str, Field(max_length=270)]
     description: Annotated[str, Field(max_length=3000)]
     featureText: Annotated[str, Field(max_length=2000)]
@@ -83,7 +87,7 @@ def get_history():
     with history_db() as db:
         rows = db.execute("""
             SELECT payload FROM listing_history WHERE payload IS NOT NULL
-            ORDER BY created_at DESC, rowid DESC
+            ORDER BY coalesce(json_extract(payload, '$.updatedAt'), created_at) DESC, rowid DESC
         """).fetchall()
     return [HistoryItem.model_validate_json(row[0]) for row in rows]
 
@@ -113,7 +117,7 @@ def search_archive(
                       OR instr(search_text(json_extract(payload, '$.details.brand')), :q) > 0
                       OR instr(search_text(json_extract(payload, '$.details.model')), :q) > 0
                       OR instr(search_text(json_extract(payload, '$.details.category')), :q) > 0)
-               ORDER BY created_at DESC, rowid DESC
+               ORDER BY coalesce(json_extract(payload, '$.updatedAt'), created_at) DESC, rowid DESC
                LIMIT :limit OFFSET :offset""",
             {
                 "q": normalize_search(q),
@@ -139,7 +143,7 @@ def import_history(items: list[HistoryItem]):
                     str(item.id),
                     item.createdAt,
                     item.model_copy(
-                        update={"hasImage": False, "hasStudio": False}
+                        update={"hasImage": False, "hasStudio": False, "updatedAt": None}
                     ).model_dump_json(),
                 )
                 for item in items
@@ -163,10 +167,14 @@ def read_photo(upload: UploadFile, *, studio: bool = False) -> tuple[bytes, str]
 @router.post("/with-photos", status_code=204)
 @router.put("/{target_id}/with-photos", status_code=204)
 def save_history(
+    request: Request,
     record: Annotated[str, Form()],
-    original: Annotated[UploadFile, File()],
+    original: Annotated[UploadFile | None, File()] = None,
     studio: Annotated[UploadFile | None, File()] = None,
     target_id: UUID | None = None,
+    original_ref: Annotated[str | None, Form()] = None,
+    studio_ref: Annotated[str | None, Form()] = None,
+    create_if_missing: bool = False,
 ):
     try:
         item = HistoryItem.model_validate_json(record)
@@ -176,12 +184,18 @@ def save_history(
         raise HTTPException(422, "جزئیات فرم آگهی ثبت نشده است.")
     if target_id is not None and target_id != item.id:
         raise HTTPException(422, "شناسهٔ آگهی با مسیر درخواست یکسان نیست.")
+    if create_if_missing and target_id is None:
+        raise HTTPException(422, "شناسهٔ آگهی برای ذخیره لازم است.")
     item_id = str(item.id)
+    original = resolve_upload(request.state.account, original, original_ref, required=True)
+    studio = resolve_upload(request.state.account, studio, studio_ref)
     photos = [(item_id, "original", *read_photo(original))]
     if studio is not None:
         photos.append((item_id, "studio", *read_photo(studio, studio=True)))
     item.hasImage = True
     item.hasStudio = studio is not None
+    # The server owns the regeneration timestamp, not the incoming browser.
+    item.updatedAt = None
     with history_db() as db:
         if target_id is None:
             inserted = db.execute(
@@ -193,23 +207,44 @@ def save_history(
         else:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT created_at FROM listing_history WHERE id = ? AND payload IS NOT NULL",
+                "SELECT created_at, payload FROM listing_history WHERE id = ?",
                 (item_id,),
             ).fetchone()
             if row is None:
-                raise HTTPException(404, "آگهی در تاریخچه پیدا نشد.")
-            item.createdAt = row[0]
-            db.execute(
-                "UPDATE listing_history SET payload = ? WHERE id = ?",
-                (item.model_dump_json(), item_id),
-            )
-            db.execute("DELETE FROM listing_photos WHERE id = ?", (item_id,))
+                if not create_if_missing:
+                    raise HTTPException(404, "آگهی در تاریخچه پیدا نشد.")
+                # A new draft uses its stable UUID for the first history write.
+                db.execute(
+                    "INSERT INTO listing_history VALUES (?, ?, ?)",
+                    (item_id, item.createdAt, item.model_dump_json()),
+                )
+            else:
+                # Do not recreate a deliberately deleted history item, even on retry.
+                if not row[1]:
+                    raise HTTPException(404, "آگهی در تاریخچه پیدا نشد.")
+                previous = HistoryItem.model_validate_json(row[1])
+                item.createdAt = row[0]
+                # Update the same record; only a committed save affects ordering.
+                # A clock adjustment must not move this record back in time.
+                item.updatedAt = max(time.time_ns() // 1_000_000, item.createdAt,
+                                     previous.updatedAt or 0)
+                db.execute(
+                    "UPDATE listing_history SET payload = ? WHERE id = ?",
+                    (item.model_dump_json(), item_id),
+                )
+                db.execute("DELETE FROM listing_photos WHERE id = ?", (item_id,))
         db.executemany("INSERT INTO listing_photos VALUES (?, ?, ?, ?)", photos)
     return Response(status_code=204)
 
 
 @router.put("/{item_id}/studio", status_code=204)
-def save_studio(item_id: UUID, photo: Annotated[UploadFile, File()]):
+def save_studio(
+    item_id: UUID,
+    request: Request,
+    photo: Annotated[UploadFile | None, File()] = None,
+    photo_ref: Annotated[str | None, Form()] = None,
+):
+    photo = resolve_upload(request.state.account, photo, photo_ref, required=True)
     content, media_type = read_photo(photo, studio=True)
     with history_db() as db:
         db.execute("BEGIN IMMEDIATE")

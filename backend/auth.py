@@ -89,6 +89,9 @@ async def require_session(request: Request):
     if session is None:
         raise HTTPException(401, "ابتدا وارد حساب شو.")
     _, account_id, _ = session
+    expected_account = request.headers.get("x-studio-account")
+    if expected_account is not None and expected_account != str(account_id):
+        raise HTTPException(403, "نشست حساب تغییر کرده.")
     request.state.account = account_id
     history_partition.set(0 if account_id == 1 else account_id)
     if request.method not in {"GET", "HEAD", "OPTIONS"}:

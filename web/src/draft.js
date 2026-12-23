@@ -1,3 +1,5 @@
+import { appendPhotoReference } from './image-transfer.mjs';
+
 // IndexedDB preserves File and Blob objects across page reloads.
 let database;
 
@@ -76,7 +78,7 @@ export async function readServerDraft(record) {
 
 export async function syncServerDraft(accountId, record, version, signal) {
   const base = `/api/drafts/${record.id}`;
-  const headers = { 'X-Draft-Account': String(accountId) };
+  const headers = { 'X-Draft-Account': String(accountId), 'X-Studio-Account': String(accountId) };
   if (record.deleted) {
     const response = await fetch(version ? base + '?version=' + encodeURIComponent(version) : base,
       { method: 'DELETE', headers, signal });
@@ -92,9 +94,9 @@ export async function syncServerDraft(accountId, record, version, signal) {
   form.append('record', JSON.stringify({
     details: record.details, studioSettings: record.studioSettings, updatedAt: record.updatedAt, version, writeVersion: record.writeVersion,
   }));
-  if (record.image) form.append('original', record.image);
-  if (record.studio) form.append('studio', record.studio, 'studio.png');
-  if (record.studioCutout) form.append('cutout', record.studioCutout, 'cutout.png');
+  await appendPhotoReference(form, 'original', record.image, signal, true, accountId);
+  await appendPhotoReference(form, 'studio', record.studio, signal, false, accountId);
+  await appendPhotoReference(form, 'cutout', record.studioCutout, signal, false, accountId);
   const response = await fetch(base, { method: 'PUT', headers, body: form, signal });
   if (response.status === 409) {
     const error = new Error('Draft conflict');

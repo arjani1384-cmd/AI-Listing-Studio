@@ -8,6 +8,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, Response, Upl
 from pydantic import BaseModel, Field, ValidationError
 
 from .history import history_db, read_photo
+from .transfers import resolve_upload
 
 router = APIRouter(prefix="/api/drafts")
 
@@ -80,12 +81,18 @@ def put_draft(
     original: Annotated[UploadFile | None, File()] = None,
     studio: Annotated[UploadFile | None, File()] = None,
     cutout: Annotated[UploadFile | None, File()] = None,
+    original_ref: Annotated[str | None, Form()] = None,
+    studio_ref: Annotated[str | None, Form()] = None,
+    cutout_ref: Annotated[str | None, Form()] = None,
 ):
     check_draft_account(request)
     try:
         draft = DraftInput.model_validate_json(record)
     except ValidationError:
         raise HTTPException(422, "اطلاعات پیش‌نویس معتبر نیست.") from None
+    original = resolve_upload(request.state.account, original, original_ref)
+    studio = resolve_upload(request.state.account, studio, studio_ref)
+    cutout = resolve_upload(request.state.account, cutout, cutout_ref)
     original_bytes, original_type = read_photo(original) if original else (None, None)
     studio_bytes = read_photo(studio, studio=True)[0] if studio else None
     cutout_bytes = read_photo(cutout, studio=True)[0] if cutout else None

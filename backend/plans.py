@@ -23,14 +23,21 @@ COOKIE = "studio_guest"
 PRICE = 99000
 
 
-def demo_checkout():
-    return os.getenv("STUDIO_DEMO_CHECKOUT") == "1"
+def demo_checkout(account=None):
+    mode = os.getenv("STUDIO_DEMO_CHECKOUT")
+    if mode == "1":
+        return True  # Existing isolated demonstration mode.
+    if mode == "admin" and account is not None:
+        from .auth import is_admin
+
+        return is_admin(account)
+    return False
 
 
 def active_until(db, account):
     row = db.execute("SELECT until FROM subscriptions WHERE account=?", (account,)).fetchone()
     until = row[0] if row else 0
-    if demo_checkout():
+    if demo_checkout(account):
         trial = db.execute(
             "SELECT max(until) FROM demo_orders WHERE account=? AND status='paid'", (account,)
         ).fetchone()[0]
@@ -104,7 +111,7 @@ def allowance(account):
         return {
             "paid": until > now,
             "until": until,
-            "demoCheckout": demo_checkout(),
+            "demoCheckout": demo_checkout(account),
             "amount": PRICE,
             "quotas": quotas,
             "purchaseUrl": os.getenv("STUDIO_PURCHASE_URL", ""),

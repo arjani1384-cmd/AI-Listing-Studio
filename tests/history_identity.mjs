@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { webcrypto, randomUUID } from 'node:crypto';
+import { prepareHistorySave, replaceHistoryRecord } from '../web/src/history-identity.mjs';
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
+const id = randomUUID();
+const original = {title: 'Headphones', description: 'First', features: ['green']};
+const changed = {...original, description: 'New details', features: ['green', 'used']};
+function save(options) {
+  return prepareHistorySave({data:original, activeId:null, draftId:id, history:[], details:{brand:'Sony'}, studio:null, ...options});
+}
+const first=save();
+assert.equal(first.saved.id,id);
+assert.equal(first.completedDraft,id);
+assert.equal(first.suffix,`/${id}/with-photos?create_if_missing=true`);
+const second=save({data:changed, activeId:id, history:[first.saved], studio:{}});
+assert.equal(second.saved.id, id);
+assert.equal(second.saved.createdAt, first.saved.createdAt);
+assert.equal(second.suffix,`/${id}/with-photos`);
+assert.equal(second.completedDraft,null);
+assert.equal(second.saved.hasStudio,true);
+assert.deepEqual(replaceHistoryRecord([first.saved],second.saved),[second.saved]);
+const restored=save({data:changed, history:[]});
+assert.equal(restored.saved.id,id);
+assert.equal(restored.suffix,first.suffix);
+const other=save({draftId:randomUUID(),history:[second.saved]});
+assert.notEqual(other.saved.id,id);
+assert.equal(replaceHistoryRecord([second.saved],other.saved).length,2);
+const opened=save({activeId:id,draftId:null,history:[first.saved]});
+assert.equal(opened.saved.id,id);
+const reset=save({draftId:null});
+assert.notEqual(reset.saved.id,id);
+console.log('HISTORY IDENTITY: same workspace, retry, restore, new and similar listing: PASS');

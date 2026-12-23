@@ -33,17 +33,19 @@ export default function Checkout({plan, refresh, order}) {
   const price = (item?.amount ?? plan.amount).toLocaleString('fa-IR');
   const paid = item?.status === 'paid';
   const cancelled = item?.status === 'cancelled';
-  const finished = paid || cancelled;
+  const failed = item?.status === 'failed';
+  const finished = paid || cancelled || failed;
   const loading = order && !item;
-  const Icon = paid ? Check : cancelled ? CircleX : CreditCard;
-  const title = paid ? 'پرداخت موفق بود' : cancelled ? 'سفارش لغو شد' :
+  const Icon = paid ? Check : (cancelled || failed) ? CircleX : CreditCard;
+  const title = paid ? 'پرداخت موفق بود' : cancelled ? 'سفارش لغو شد' : failed ? 'پرداخت ناموفق بود' :
     order ? 'تأیید پرداخت' : plan.paid ? 'تمدید اشتراک استودیو' : 'خرید اشتراک استودیو';
   return <main className="billing-page">
     <nav aria-label="مسیر خرید"><a href="#"><ArrowRight size={17}/> استودیو آگهی</a></nav>
     <section className="billing-card" aria-labelledby="billing-title">
-      <header className={'billing-head' + (cancelled ? ' cancelled' : '')}>
+      <header className={'billing-head' + ((cancelled || failed) ? ' cancelled' : '')}>
         <span className="billing-symbol"><Icon size={28} aria-hidden="true"/></span>
         <h1 id="billing-title">{title}</h1>
+        <p>درگاه پرداخت آزمایشی</p>
         {paid && <p>اشتراک شما فعال شد.</p>}
       </header>
       <div className="billing-body">
@@ -60,9 +62,10 @@ export default function Checkout({plan, refresh, order}) {
         <small>حالت آزمایشی · از حساب بانکی شما مبلغی کسر نمی‌شود.</small>
         {error && !loading && <p role="alert">{error}</p>}
         <div className="billing-actions">
-          {!order ? <button className="button primary" disabled={busy} onClick={() => submit()}>ادامهٔ خرید</button> :
+          {!order ? <button className="button primary" disabled={busy} onClick={() => submit()}>{plan.paid ? 'تمدید اشتراک حرفه‌ای' : 'خرید اشتراک حرفه‌ای'}</button> :
             item?.status === 'pending' ? <>
               <button className="button primary" disabled={busy} onClick={() => submit('pay')}>تأیید پرداخت آزمایشی</button>
+              <button className="button outline" disabled={busy} onClick={() => submit('fail')}>شبیه‌سازی پرداخت ناموفق</button>
               <button className="button outline" disabled={busy} onClick={() => submit('cancel')}>انصراف از خرید</button>
             </> : <a className="button primary" href="#">بازگشت به استودیو</a>}
         </div>
