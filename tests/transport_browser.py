@@ -2,6 +2,7 @@
 
 Requires playwright + Chromium; does not need Vite or the CPU model.
 """
+
 import json
 import os
 import tempfile
@@ -21,25 +22,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     with tempfile.TemporaryDirectory() as path:
-        os.environ.update({
-            "LISTING_HISTORY_DB": path + "/history.sqlite3",
-            "AI_PROVIDER": "demo", "STUDIO_PUBLIC_ORIGIN": "", "STUDIO_PASSWORD": "",
-            "STUDIO_DEMO_CHECKOUT": "0",
-        })
+        os.environ.update(
+            {
+                "LISTING_HISTORY_DB": path + "/history.sqlite3",
+                "AI_PROVIDER": "demo",
+                "STUDIO_PUBLIC_ORIGIN": "",
+                "STUDIO_PASSWORD": "",
+                "STUDIO_DEMO_CHECKOUT": "0",
+            }
+        )
         app.add_api_route("/browser-test", lambda: HTMLResponse("<html><body>test</body></html>"))
-        app.add_api_route("/transport.mjs", lambda: FileResponse(
-            ROOT / "web/src/image-transfer.mjs", media_type="text/javascript"
-        ))
+        app.add_api_route(
+            "/transport.mjs",
+            lambda: FileResponse(ROOT / "web/src/image-transfer.mjs", media_type="text/javascript"),
+        )
         with socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+        server = uvicorn.Server(
+            uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+        )
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
         for _ in range(100):
             if server.started:
                 break
-            time.sleep(.05)
+            time.sleep(0.05)
         assert server.started
         try:
             with sync_playwright() as pw:
@@ -50,9 +58,16 @@ def main():
                 page = browser.new_page()
                 base = f"http://127.0.0.1:{port}"
                 page.goto(base + "/browser-test")
-                assert page.request.post(base + "/api/auth/register", data={
-                    "username": "browser-test", "password": "test-only-password",
-                }).status == 204
+                assert (
+                    page.request.post(
+                        base + "/api/auth/register",
+                        data={
+                            "username": "browser-test",
+                            "password": "test-only-password",
+                        },
+                    ).status
+                    == 204
+                )
                 chunks = []
                 faults = []
 

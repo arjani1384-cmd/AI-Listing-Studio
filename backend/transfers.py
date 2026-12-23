@@ -1,7 +1,6 @@
 """Small, resumable, account-scoped uploads; existing photo endpoints stay compatible."""
 
 import hashlib
-import os
 import re
 import sqlite3
 import time
@@ -100,8 +99,10 @@ def append_chunk(account, ref, offset, total, chunk):
                 "SELECT count(*), coalesce(sum(total),0) FROM transfers"
             ).fetchone()
             if (
-                count >= 32 or allocated + total > ACCOUNT_LIMIT
-                or global_count >= 512 or global_size + total > GLOBAL_LIMIT
+                count >= 32
+                or allocated + total > ACCOUNT_LIMIT
+                or global_count >= 512
+                or global_size + total > GLOBAL_LIMIT
             ):
                 raise HTTPException(507, "فضای موقت انتقال پر است. بعداً تلاش کن.")
             db.execute(
@@ -133,9 +134,7 @@ def append_chunk(account, ref, offset, total, chunk):
                 decode(data)
             except ImageInputError as exc:
                 raise HTTPException(422, str(exc)) from None
-            db.execute(
-                "UPDATE transfers SET ready=1 WHERE account=? AND digest=?", (account, ref)
-            )
+            db.execute("UPDATE transfers SET ready=1 WHERE account=? AND digest=?", (account, ref))
         return {"offset": end, "ready": end == total}
 
 

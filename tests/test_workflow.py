@@ -1057,8 +1057,10 @@ def test_admin_only_demo_checkout(monkeypatch):
     account = CLIENT.get("/api/auth/session").json()["accountId"]
     monkeypatch.setenv("STUDIO_ADMIN_ACCOUNT_ID", str(account))
     assert CLIENT.get("/api/auth/session").json()["demoCheckout"] is True
+
     def order():
         return "/api/demo-orders/" + CLIENT.post("/api/demo-orders").json()["id"]
+
     for decision, status in (("fail", "failed"), ("cancel", "cancelled")):
         path = order()
         assert CLIENT.post(path + "/" + decision).json()["status"] == status
@@ -1070,7 +1072,13 @@ def test_admin_only_demo_checkout(monkeypatch):
     assert CLIENT.post(path + "/pay").json() == receipt
     assert CLIENT.get("/api/auth/session").json()["paid"]
     with TestClient(main.app) as other:
-        assert other.post("/api/auth/register", json={"username": "other-buyer", "password": "other-password-123"}).status_code == 204
+        assert (
+            other.post(
+                "/api/auth/register",
+                json={"username": "other-buyer", "password": "other-password-123"},
+            ).status_code
+            == 204
+        )
         session = other.get("/api/auth/session").json()
         assert not session["demoCheckout"] and not session["paid"]
         assert other.post("/api/demo-orders").status_code == 404

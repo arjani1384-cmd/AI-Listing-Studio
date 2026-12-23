@@ -59,6 +59,10 @@ def complete(order: str, decision: Literal["pay", "cancel", "fail"], account: in
                 until = max(time.time(), plans.active_until(db, account)) + item["days"] * 86400
             db.execute(
                 "UPDATE demo_orders SET status=?, until=? WHERE id=?",
-                ("paid" if until else "failed" if decision == "fail" else "cancelled", until, order),
+                (
+                    "paid" if until else "failed" if decision == "fail" else "cancelled",
+                    until,
+                    order,
+                ),
             )
         return receipt(db, order, account)

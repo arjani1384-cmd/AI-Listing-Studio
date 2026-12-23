@@ -226,8 +226,9 @@ def save_history(
                 item.createdAt = row[0]
                 # Update the same record; only a committed save affects ordering.
                 # A clock adjustment must not move this record back in time.
-                item.updatedAt = max(time.time_ns() // 1_000_000, item.createdAt,
-                                     previous.updatedAt or 0)
+                item.updatedAt = max(
+                    time.time_ns() // 1_000_000, item.createdAt, previous.updatedAt or 0
+                )
                 db.execute(
                     "UPDATE listing_history SET payload = ? WHERE id = ?",
                     (item.model_dump_json(), item_id),

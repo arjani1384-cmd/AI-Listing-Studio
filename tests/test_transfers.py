@@ -25,14 +25,17 @@ class TransferTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        env = patch.dict(os.environ, {
-            "LISTING_HISTORY_DB": self.temp.name + "/history.sqlite3",
-            "AI_PROVIDER": "demo",
-            "STUDIO_DEMO_CHECKOUT": "0",
-            "STUDIO_ADMIN_ACCOUNT_ID": "1",
-            "STUDIO_PUBLIC_ORIGIN": "https://studio-test.invalid",
-            "STUDIO_PASSWORD": "",
-        })
+        env = patch.dict(
+            os.environ,
+            {
+                "LISTING_HISTORY_DB": self.temp.name + "/history.sqlite3",
+                "AI_PROVIDER": "demo",
+                "STUDIO_DEMO_CHECKOUT": "0",
+                "STUDIO_ADMIN_ACCOUNT_ID": "1",
+                "STUDIO_PUBLIC_ORIGIN": "https://studio-test.invalid",
+                "STUDIO_PASSWORD": "",
+            },
+        )
         env.start()
         self.addCleanup(env.stop)
         auth.attempts.clear()
@@ -42,15 +45,17 @@ class TransferTests(unittest.TestCase):
         self.register(self.client)
 
     def register(self, client):
-        r = client.post("/api/auth/register", json={
-            "username": "u" + uuid4().hex[:16], "password": "test-only-password"
-        })
+        r = client.post(
+            "/api/auth/register",
+            json={"username": "u" + uuid4().hex[:16], "password": "test-only-password"},
+        )
         self.assertEqual(r.status_code, 204, r.text)
 
     def chunk(self, data, ref, offset, part, client=None, **kwargs):
         return (client or self.client).put(
             "/api/image-transfer/" + ref,
-            params={"offset": offset, "total": len(data)}, content=part,
+            params={"offset": offset, "total": len(data)},
+            content=part,
             headers={"Content-Type": "application/octet-stream", **kwargs},
         )
 
@@ -85,20 +90,38 @@ class TransferTests(unittest.TestCase):
 
         draft = "/api/drafts/" + str(uuid4())
         record = {"details": details, "updatedAt": 1, "writeVersion": str(uuid4())}
-        payload = {"record": json.dumps(record), "original_ref": ref, "studio_ref": ref, "cutout_ref": ref}
+        payload = {
+            "record": json.dumps(record),
+            "original_ref": ref,
+            "studio_ref": ref,
+            "cutout_ref": ref,
+        }
         saved = c.put(draft, data=payload)
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(c.put(draft, data=payload).json(), saved.json())
         self.assertEqual(c.get(draft + "/photos/original").content, data)
         item_id = str(uuid4())
-        item = {"id": item_id, "createdAt": 1, "title": "عنوان",
-                "description": "شرح", "featureText": "", "details": details}
-        saved = c.post("/api/history/with-photos", data={
-            "record": json.dumps(item), "original_ref": ref, "studio_ref": ref,
-        })
+        item = {
+            "id": item_id,
+            "createdAt": 1,
+            "title": "عنوان",
+            "description": "شرح",
+            "featureText": "",
+            "details": details,
+        }
+        saved = c.post(
+            "/api/history/with-photos",
+            data={
+                "record": json.dumps(item),
+                "original_ref": ref,
+                "studio_ref": ref,
+            },
+        )
         self.assertEqual(saved.status_code, 204, saved.text)
         self.assertEqual(c.get("/api/history/" + item_id + "/photos/original").content, data)
-        self.assertEqual(c.put("/api/history/" + item_id + "/studio", data={"photo_ref": ref}).status_code, 204)
+        self.assertEqual(
+            c.put("/api/history/" + item_id + "/studio", data={"photo_ref": ref}).status_code, 204
+        )
         self.assertEqual(c.get("/api/admin/accounts").status_code, 200)
         self.assertEqual(c.post("/api/demo-orders").status_code, 404)
         self.assertEqual(c.get("/api/auth/session").json()["amount"], 99000)
@@ -115,20 +138,36 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(other.post("/api/studio", data={"image_ref": ref}).status_code, 404)
             self.assertEqual(other.get("/api/admin/accounts").status_code, 403)
         self.assertEqual(c.get(path, headers={"X-Studio-Account": "2"}).status_code, 403)
-        self.assertEqual(self.chunk(data, ref, 0, data, Origin="https://evil.invalid").status_code, 403)
+        self.assertEqual(
+            self.chunk(data, ref, 0, data, Origin="https://evil.invalid").status_code, 403
+        )
         self.assertEqual(c.get("/api/image-transfer/not-a-digest").status_code, 422)
-        self.assertEqual(self.chunk(data, "0"*64, 0, data).status_code, 422)
+        self.assertEqual(self.chunk(data, "0" * 64, 0, data).status_code, 422)
         bad = b"not an image"
         self.assertEqual(self.chunk(bad, hashlib.sha256(bad).hexdigest(), 0, bad).status_code, 422)
         large = b"x" * (transfers.MAX_CHUNK + 1)
-        self.assertEqual(self.chunk(large, hashlib.sha256(large).hexdigest(), 0, large).status_code, 413)
-        self.assertEqual(c.post("/api/studio", data={"image_ref": ref},
-                                files={"image": ("a.png", data)}).status_code, 422)
+        self.assertEqual(
+            self.chunk(large, hashlib.sha256(large).hexdigest(), 0, large).status_code, 413
+        )
+        self.assertEqual(
+            c.post(
+                "/api/studio", data={"image_ref": ref}, files={"image": ("a.png", data)}
+            ).status_code,
+            422,
+        )
         jpeg = photo("JPEG")
         jpeg_ref = self.upload(jpeg)
         draft = "/api/drafts/" + str(uuid4())
-        self.assertEqual(c.put(draft, data={"record": json.dumps({"details": {}, "updatedAt": 1}),
-                                           "studio_ref": jpeg_ref}).status_code, 422)
+        self.assertEqual(
+            c.put(
+                draft,
+                data={
+                    "record": json.dumps({"details": {}, "updatedAt": 1}),
+                    "studio_ref": jpeg_ref,
+                },
+            ).status_code,
+            422,
+        )
         with patch("backend.transfers.TTL", -1):
             self.assertEqual(c.get(path).json(), {"offset": 0, "ready": False})
             self.assertEqual(c.post("/api/studio", data={"image_ref": ref}).status_code, 404)
@@ -136,14 +175,26 @@ class TransferTests(unittest.TestCase):
     def test_legacy_and_sample(self):
         c = self.client
         details = {"category": "هدفون", "condition": "used"}
-        self.assertEqual(c.post("/api/listings", data={"details": json.dumps(details)},
-                                files={"image": ("old.png", photo())}).status_code, 200)
+        self.assertEqual(
+            c.post(
+                "/api/listings",
+                data={"details": json.dumps(details)},
+                files={"image": ("old.png", photo())},
+            ).status_code,
+            200,
+        )
         ref = transfers.SAMPLE_DIGEST
         data = transfers.sample_bytes(ref)
         self.assertIsNotNone(data)
-        self.assertEqual(c.get("/api/image-transfer/" + ref).json(), {"offset": len(data), "ready": True})
-        self.assertEqual(c.post("/api/listings", data={"details": json.dumps(details),
-                                                     "image_ref": ref}).status_code, 200)
+        self.assertEqual(
+            c.get("/api/image-transfer/" + ref).json(), {"offset": len(data), "ready": True}
+        )
+        self.assertEqual(
+            c.post(
+                "/api/listings", data={"details": json.dumps(details), "image_ref": ref}
+            ).status_code,
+            200,
+        )
 
 
 if __name__ == "__main__":

@@ -1,28 +1,42 @@
 """Public simulated checkout; isolated accounts and no external payment service."""
+
 import os
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+
 from backend import auth, main, plans
 
 
 class PublicDemoCheckoutTests(unittest.TestCase):
     def test_registered_accounts_can_pay_without_admin_access(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
-            "LISTING_HISTORY_DB": tmp + "/history.sqlite3",
-            "AI_PROVIDER": "demo", "STUDIO_DEMO_CHECKOUT": "1",
-            "STUDIO_ADMIN_ACCOUNT_ID": "1", "STUDIO_PUBLIC_ORIGIN": "",
-            "STUDIO_PASSWORD": "",
-        }):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(
+                os.environ,
+                {
+                    "LISTING_HISTORY_DB": tmp + "/history.sqlite3",
+                    "AI_PROVIDER": "demo",
+                    "STUDIO_DEMO_CHECKOUT": "1",
+                    "STUDIO_ADMIN_ACCOUNT_ID": "1",
+                    "STUDIO_PUBLIC_ORIGIN": "",
+                    "STUDIO_PASSWORD": "",
+                },
+            ),
+        ):
             auth.attempts.clear()
             with TestClient(main.app) as admin, TestClient(main.app) as buyer:
                 self.assertEqual(buyer.post("/api/demo-orders").status_code, 401)
-                for client, name, is_admin in [(admin, "test-admin", True), (buyer, "test-buyer", False)]:
-                    result = client.post("/api/auth/register", json={
-                        "username": name, "password": "isolated-test-password"
-                    })
+                for client, name, is_admin in [
+                    (admin, "test-admin", True),
+                    (buyer, "test-buyer", False),
+                ]:
+                    result = client.post(
+                        "/api/auth/register",
+                        json={"username": name, "password": "isolated-test-password"},
+                    )
                     self.assertEqual(result.status_code, 204, result.text)
                     session = client.get("/api/auth/session").json()
                     self.assertEqual(session["isAdmin"], is_admin)
