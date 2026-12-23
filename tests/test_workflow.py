@@ -1050,3 +1050,40 @@ def test_public_subscription_information_does_not_enable_demo_payment(monkeypatc
     assert CLIENT.get(f"/api/demo-orders/{order}").status_code == 404
     assert CLIENT.post(f"/api/demo-orders/{order}/pay").status_code == 404
     assert CLIENT.get("/api/auth/session").json()["paid"] is False
+
+
+def test_admin_only_demo_checkout(monkeypatch):
+    monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "admin")
+    account = CLIENT.get("/api/auth/session").json()["accountId"]
+    monkeypatch.setenv("STUDIO_ADMIN_ACCOUNT_ID", str(account))
+    assert CLIENT.get("/api/auth/session").json()["demoCheckout"] is True
+
+    def order():
+        return "/api/demo-orders/" + CLIENT.post("/api/demo-orders").json()["id"]
+
+    for decision, status in (("fail", "failed"), ("cancel", "cancelled")):
+        path = order()
+        assert CLIENT.post(path + "/" + decision).json()["status"] == status
+        assert CLIENT.post(path + "/pay").json()["status"] == status
+        assert not CLIENT.get("/api/auth/session").json()["paid"]
+    path = order()
+    receipt = CLIENT.post(path + "/pay").json()
+    assert receipt["amount"] == 99000 and receipt["days"] == 30
+    assert CLIENT.post(path + "/pay").json() == receipt
+    assert CLIENT.get("/api/auth/session").json()["paid"]
+    with TestClient(main.app) as other:
+        assert (
+            other.post(
+                "/api/auth/register",
+                json={"username": "other-buyer", "password": "other-password-123"},
+            ).status_code
+            == 204
+        )
+        session = other.get("/api/auth/session").json()
+        assert not session["demoCheckout"] and not session["paid"]
+        assert other.post("/api/demo-orders").status_code == 404
+        assert other.get(path).status_code == 404
+        assert other.post(path + "/pay").status_code == 404
+    monkeypatch.setenv("STUDIO_DEMO_CHECKOUT", "0")
+    assert not CLIENT.get("/api/auth/session").json()["paid"]
+    assert CLIENT.post(path + "/pay").status_code == 404

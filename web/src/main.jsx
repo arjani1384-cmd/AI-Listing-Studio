@@ -7,6 +7,8 @@ import {
 import { listServerDrafts, readDrafts, readServerDraft, saveDraft, syncServerDraft } from './draft';
 import Auth from './auth';
 import { validateLocalImage } from './image-selection.mjs';
+import { appendPhotoReference, networkFailure } from './image-transfer.mjs';
+import { prepareHistorySave, replaceHistoryRecord } from './history-identity.mjs';
 import StudioAdjustments, { composeStudio, studioDefaults } from './studio-adjustments';
 import categories from './categories.json';
 import './style.css';
@@ -25,11 +27,13 @@ function readHistoryPreference() {
   }
 }
 
-async function historyApi(method, suffix = '', body) {
+async function historyApi(method, suffix = '', body, accountId, signal) {
   const multipart = body instanceof FormData;
   const response = await fetch('/api/history' + suffix, {
     method,
-    headers: body === undefined || multipart ? undefined : { 'Content-Type': 'application/json' },
+    headers: { ...(body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }),
+      ...(accountId === undefined ? {} : { 'X-Studio-Account': String(accountId) }) },
+    signal,
     body: multipart ? body : JSON.stringify(body),
     cache: 'no-store',
   });
@@ -44,6 +48,7 @@ async function fetchHistoryPhoto(id, kind, signal) {
 }
 
 const historyDate = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short' });
+const historyEditDate = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'medium' });
 
 function readHistory() {
   try {
@@ -188,14 +193,16 @@ function download(blob, filename) {
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-async function callApi(path, image, details, signal) {
+async function callApi(path, image, details, signal, accountId) {
   const form = new FormData();
-  form.append('image', image);
+  await appendPhotoReference(form, 'image', image, signal, true, accountId);
   if (details) form.append('details', JSON.stringify(details));
-  const response = await fetch(path, { method: 'POST', body: form, signal });
+  const response = await fetch(path, { method: 'POST', body: form, signal, headers: { 'X-Studio-Account': String(accountId) } });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(typeof error.detail === 'string' ? error.detail : 'درخواست انجام نشد. دوباره تلاش کن.');
+    const failure = networkFailure(response);
+    if (typeof error.detail === 'string') failure.message = error.detail;
+    throw failure;
   }
   return response;
 }
@@ -343,6 +350,7 @@ function App({ onLogout, accountId, plan, refresh }) {
   const [historyLoading, setHistoryLoading] = useState(true);
   const historyQueue = useRef([]);
   const historySaving = useRef(false);
+  const historyController = useRef(new AbortController());
   const [savingHistory, setSavingHistory] = useState(false);
   const latestHistory = useRef(history);
   const [historyOpen, setHistoryOpen] = useState(readHistoryPreference);
@@ -370,6 +378,7 @@ function App({ onLogout, accountId, plan, refresh }) {
   const [draftSyncing, setDraftSyncing] = useState(false);
   const [draftOnline, setDraftOnline] = useState(navigator.onLine);
   const draftTimer = useRef(null);
+  const draftFailures = useRef(0);
   const loadedDraft = useRef(null);
   const [draftSyncError, setDraftSyncError] = useState(false);
   const [draftOpening, setDraftOpening] = useState(false);
@@ -414,6 +423,7 @@ function App({ onLogout, accountId, plan, refresh }) {
     return () => {
       controller.abort();
       request.current?.abort();
+      historyController.current.abort();
     };
   }, []);
 
@@ -463,6 +473,7 @@ function App({ onLogout, accountId, plan, refresh }) {
 
   async function syncDrafts(manual = false) {
     if (manual) {
+      draftFailures.current = 0;
       for (const record of dirtyDrafts.current.values()) record.syncBlocked = false;
     }
     clearTimeout(draftTimer.current);
@@ -547,7 +558,7 @@ function App({ onLogout, accountId, plan, refresh }) {
           failed = true;
           retry = true;
           // Invalid inputs/authentication are not retried in a tight loop.
-          if (failure.retryable === false) record.syncBlocked = true;
+          if (failure.retryable === false || draftFailures.current >= 2) record.syncBlocked = true;
           if (controller.signal.aborted) break;
         } finally {
           clearTimeout(timeout);
@@ -558,7 +569,9 @@ function App({ onLogout, accountId, plan, refresh }) {
       if (draftMounted.current) {
         setDraftSyncing(false);
         setDraftSyncError(failed || [...dirtyDrafts.current.values()].some(item => item.conflict || item.syncBlocked));
-        scheduleDraftSync(failed ? 15000 : retry ? 500 : 2000);
+        if (failed) draftFailures.current += 1;
+        else if (!controller.signal.aborted) draftFailures.current = 0;
+        scheduleDraftSync(failed ? Math.min(60000, 15000 * 2 ** (draftFailures.current - 1)) : retry ? 500 : 2000);
       }
     }
   }
@@ -601,7 +614,12 @@ function App({ onLogout, accountId, plan, refresh }) {
         scheduleDraftSync();
       }
     });
-    const retry = () => { setDraftOnline(true); scheduleDraftSync(500); };
+    const retry = () => {
+      setDraftOnline(true);
+      draftFailures.current = 0;
+      for (const record of dirtyDrafts.current.values()) record.syncBlocked = false;
+      scheduleDraftSync(500);
+    };
     const offline = () => { setDraftOnline(false); pauseDraftSync(); };
     window.addEventListener('online', retry);
     window.addEventListener('offline', offline);
@@ -798,6 +816,8 @@ function App({ onLogout, accountId, plan, refresh }) {
       await historyApi('DELETE', '/' + id);
       updateHistory(items => items.filter(item => item.id !== id));
       setActiveId(current => current === id ? null : current);
+      // A deliberately deleted draft-backed listing must never reuse its tombstone.
+      setDraftId(current => current === id ? crypto.randomUUID() : current);
     });
   }
 
@@ -950,26 +970,28 @@ function App({ onLogout, accountId, plan, refresh }) {
   function updateStudioPhoto(photo) {
     setStudio(photo);
     if (!listing?.hasImage || photoReplaced) return;
-    const form = new FormData();
-    form.append('photo', photo, 'studio.png');
     enqueueHistory(async () => {
-      await historyApi('PUT', '/' + listing.id + '/studio', form);
+      const form = new FormData();
+      const signal = historyController.current.signal;
+      await appendPhotoReference(form, 'photo', photo, signal, false, accountId);
+      await historyApi('PUT', '/' + listing.id + '/studio', form, accountId, signal);
       updateHistory(items => items.map(item => item.id === listing.id
         ? { ...item, hasStudio: true } : item));
     });
   }
 
   async function generate(kind) {
-    if (!image || pendingImage || busy || (kind === 'studio' ? studioExhausted : listingExhausted)) return;
+    if (!image || pendingImage || busy || historySaving.current || (kind === 'studio' ? studioExhausted : listingExhausted)) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(kind);
+    const deadline = setTimeout(() => controller.abort('timeout'), 240000);
     const panel = kind === 'studio' ? 'image' : 'listing';
     setError(current => ({ ...current, [panel]: '' }));
     try {
       const response = await callApi(
         kind === 'studio' ? '/api/studio?cutout=true' : '/api/listings',
-        image, kind === 'listing' ? details : null, controller.signal,
+        image, kind === 'listing' ? details : null, controller.signal, accountId,
       );
       const data = kind === 'studio' ? await response.blob() : await response.json();
       if (controller.signal.aborted) return;
@@ -987,44 +1009,38 @@ function App({ onLogout, accountId, plan, refresh }) {
       const otherRemaining = response.headers.get('X-Other-Quota-Remaining');
       if (otherRemaining !== null) setQuotaNotice({ kind, otherRemaining: Number(otherRemaining) });
     } catch (failure) {
-      if (!controller.signal.aborted) {
-        const message = failure instanceof TypeError ? 'ارتباط با برنامه برقرار نشد.' : failure.message;
+      if (!controller.signal.aborted || controller.signal.reason === 'timeout') {
+        const message = controller.signal.reason === 'timeout' ? 'زمان تولید تمام شد. از اتصال اینترنت مطمئن شو و دوباره تلاش کن.' : failure instanceof TypeError ? 'ارتباط با سرور قطع شد. اینترنت را بررسی کن و دوباره تلاش کن.' : failure.message;
         setError(current => ({ ...current, [panel]: message }));
       }
     } finally {
-      if (!controller.signal.aborted) await refresh();
+      clearTimeout(deadline);
       if (request.current === controller) {
         setBusy('');
         request.current = null;
       }
+      if (!controller.signal.aborted) void refresh();
     }
   }
 
   function storeListing(data) {
     setSimilarDraft(false);
     setPhotoWarning(null);
-    const saved = {
-      ...data,
-      id: listing?.id ?? crypto.randomUUID(),
-      createdAt: listing?.createdAt ?? Date.now(),
-      featureText: data.features.join('\n'),
-      details,
-      hasImage: true,
-      hasStudio: !!studio,
-    };
-    updateHistory(items => listing
-      ? items.map(item => item.id === saved.id ? saved : item)
-      : [saved, ...items]);
-    const form = new FormData();
-    form.append('record', JSON.stringify(saved));
-    form.append('original', image);
-    if (studio) form.append('studio', studio, 'studio.png');
-    const completedDraft = listing ? null : draftId;
+    const { saved, suffix, completedDraft } = prepareHistorySave({
+      data, activeId, draftId, history: latestHistory.current, details, studio,
+    });
+    updateHistory(items => replaceHistoryRecord(items, saved));
     if (completedDraft) pendingDrafts.current.add(completedDraft);
     enqueueHistory(async () => {
-      await (listing
-        ? historyApi('PUT', '/' + saved.id + '/with-photos', form)
-        : historyApi('POST', '/with-photos', form));
+      const form = new FormData();
+      form.append('record', JSON.stringify(saved));
+      const signal = historyController.current.signal;
+      await appendPhotoReference(form, 'original', image, signal, true, accountId);
+      await appendPhotoReference(form, 'studio', studio, signal, false, accountId);
+      await historyApi('PUT', suffix, form, accountId, signal);
+      // Reopen the first archive page after regeneration, without changing filters.
+      // The archive uses the committed, server-assigned last-edit timestamp.
+      if (activeId) setArchiveQuery(current => current.offset ? { ...current, offset: 0 } : current);
       if (completedDraft) {
         await deleteDraft(completedDraft);
         pendingDrafts.current.delete(completedDraft);
@@ -1111,6 +1127,7 @@ function App({ onLogout, accountId, plan, refresh }) {
         {draftSyncPending && <Button className="outline" disabled={!draftOnline || !!busy || draftOpening || savingHistory || draftSyncing}
           onClick={() => syncDrafts(true)}>همگام‌سازی پیش‌نویس</Button>}
       </div>}
+      {savingHistory && <p role="status" className="mode">در حال ذخیرهٔ آگهی و تصاویر در تاریخچه…</p>}
       {historyError && <div className="error" role="alert">
         دسترسی به تاریخچه یا ذخیرهٔ تغییرات ناموفق بود.
         <Button className="outline" onClick={() => historyQueue.current.length ? flushHistory() : loadSavedHistory()}>
@@ -1171,7 +1188,9 @@ function App({ onLogout, accountId, plan, refresh }) {
                   <strong dir="auto">{item.title.trim() || 'آگهی بدون عنوان'}</strong>
                   {item.id === activeId && <span className="history-current">آگهی باز</span>}
                   {item.details?.category && <small className="archive-category" dir="auto">{item.details.category}</small>}
-                  <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>
+                  {item.updatedAt != null ? <time dateTime={new Date(item.updatedAt).toISOString()}>
+                    آخرین ویرایش: {historyEditDate.format(item.updatedAt)}
+                  </time> : <time dateTime={new Date(item.createdAt).toISOString()}>{historyDate.format(item.createdAt)}</time>}
                 </span>
               </button>
               <div className="archive-actions">
@@ -1226,7 +1245,7 @@ function App({ onLogout, accountId, plan, refresh }) {
               {studioUrl && <figure><img src={studioUrl} alt="تصویر استودیویی محصول" /><figcaption>تصویر استودیویی</figcaption></figure>}
             </div>
             <div className="photo-actions">
-              <Button icon={Sparkles} className="soft" disabled={studioExhausted || !!busy} waiting={busy === 'studio'}
+              <Button icon={Sparkles} className="soft" disabled={studioExhausted || !!busy || savingHistory} waiting={busy === 'studio'}
                 onClick={() => generate('studio')}>{studio ? 'ساخت دوباره' : 'ساخت تصویر استودیویی'}</Button>
               {studioCutout && <Button className="outline" disabled={!!busy}
                 onClick={() => setAdjustStudio(true)}>تنظیم تصویر</Button>}
@@ -1337,7 +1356,7 @@ function App({ onLogout, accountId, plan, refresh }) {
                 </div>
               </div>
             </div>}
-            <button type="submit" className="button primary full" disabled={listingExhausted || !!busy || !!pendingImage || historyLoading || !status.ready || !!pendingListing}>
+            <button type="submit" className="button primary full" disabled={listingExhausted || !!busy || savingHistory || !!pendingImage || historyLoading || !status.ready || !!pendingListing}>
               {busy === 'listing' ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={18} />}
               {busy === 'listing' ? 'در حال ساخت آگهی' : listing ? 'تولید دوباره و جایگزینی متن' : 'تولید آگهی'}
             </button>

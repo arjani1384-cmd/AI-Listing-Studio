@@ -114,7 +114,7 @@ def public_flow(browser, url):
     page.get_by_role("link", name="خرید اشتراک").click()
     expect(page.get_by_role("heading", name="اشتراک استودیو")).to_be_visible()
     expect(page.get_by_text("پرداخت آنلاین هنوز فعال نیست.", exact=False)).to_be_visible()
-    expect(page.get_by_role("button", name="ادامهٔ خرید")).to_have_count(0)
+    expect(page.get_by_role("button", name="خرید اشتراک حرفه‌ای")).to_have_count(0)
     assert page.request.post(url + "/api/demo-orders").status == 404
     page.get_by_role("link", name="بازگشت به استودیو").click()
     expect(page.locator(".workspace")).not_to_have_attribute("inert", "")
@@ -290,19 +290,61 @@ def public_flow(browser, url):
 
 
 def demo_flow(browser, url):
+    admin = browser.new_context()
+    admin_page = admin.new_page()
+    register(admin_page, url, "demo-admin")
+    expect(admin_page.get_by_role("link", name="پنل مدیریت")).to_be_visible()
     context = browser.new_context()
     page = context.new_page()
     register(page, url, "demo-user")
-    page.get_by_role("link", name="خرید اشتراک").click()
-    expect(page.get_by_text("حالت آزمایشی", exact=False)).to_be_visible()
-    page.get_by_role("button", name="ادامهٔ خرید").click()
-    page.get_by_role("button", name="تأیید پرداخت آزمایشی").click()
-    expect(page.get_by_role("heading", name="پرداخت موفق بود")).to_be_visible()
-    page.get_by_role("link", name="بازگشت به استودیو").click()
+    expect(page.get_by_role("link", name="پنل مدیریت")).to_have_count(0)
+    assert page.request.get(url + "/api/admin/accounts").status == 403
+    assert page.request.get(url + "/api/auth/session").json()["demoCheckout"] is True
+    for decision, heading in [
+        ("شبیه‌سازی پرداخت ناموفق", "پرداخت ناموفق بود"),
+        ("انصراف از خرید", "سفارش لغو شد"),
+        ("تأیید پرداخت آزمایشی", "پرداخت موفق بود"),
+    ]:
+        page.get_by_role("link", name="خرید اشتراک", exact=True).click()
+        expect(page.get_by_text("درگاه پرداخت آزمایشی", exact=True)).to_be_visible()
+        expect(page.get_by_text("۹۹٬۰۰۰ تومان", exact=True)).to_be_visible()
+        page.get_by_role("button", name="خرید اشتراک حرفه‌ای").click()
+        expect(page.get_by_role("heading", name="تأیید پرداخت")).to_be_visible()
+        order = page.url.split("/")[-1]
+        page.get_by_role("button", name=decision).click()
+        expect(page.get_by_role("heading", name=heading)).to_be_visible()
+        assert admin.request.get(url + "/api/demo-orders/" + order).status == 404
+        assert page.request.get(url + "/api/auth/session").json()["paid"] == (
+            heading == "پرداخت موفق بود"
+        )
+        page.get_by_role("link", name="بازگشت به استودیو").click()
+        expect(page.get_by_role("heading", name="آگهی فروش بساز")).to_be_visible()
     expect(page.get_by_role("link", name="تمدید اشتراک")).to_be_visible()
     assert page.request.get(url + "/api/auth/session").json()["paid"] is True
+    print(
+        "BROWSER PUBLIC DEMO CHECKOUT: SUCCESS, FAILURE, CANCEL, ACCOUNT ISOLATION: PASS",
+        flush=True,
+    )
+
+    # A synced image and editable details survive a reload and an empty browser cache.
+    page.get_by_role("button", name="با عکس نمونه امتحان کن", exact=False).click()
+    expect(page.get_by_alt_text("عکس اصلی محصول", exact=True)).to_be_visible()
+    page.get_by_placeholder("مثلاً Sony").fill("Persisted draft")
+    expect(page.get_by_text("پیش‌نویس در سرور ذخیره شد.", exact=True)).to_be_visible(timeout=20000)
+    (draft,) = page.request.get(url + "/api/drafts").json()
+    assert draft["hasImage"] and draft["details"]["brand"] == "Persisted draft"
+    page.reload()
+    expect(page.get_by_alt_text("عکس اصلی محصول", exact=True)).to_be_visible()
+    expect(page.get_by_placeholder("مثلاً Sony")).to_have_value("Persisted draft")
+    fresh = browser.new_context(storage_state=context.storage_state())
+    fresh_page = fresh.new_page()
+    fresh_page.goto(url)
+    expect(fresh_page.get_by_alt_text("عکس اصلی محصول", exact=True)).to_be_visible()
+    expect(fresh_page.get_by_placeholder("مثلاً Sony")).to_have_value("Persisted draft")
+    fresh.close()
     context.close()
-    print("BROWSER DEMO CHECKOUT: PASS")
+    admin.close()
+    print("BROWSER DRAFT RELOAD + FRESH CONTEXT: PASS", flush=True)
 
 
 if __name__ == "__main__":

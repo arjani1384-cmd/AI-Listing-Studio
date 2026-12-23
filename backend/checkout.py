@@ -12,7 +12,7 @@ from .history import history_db
 
 
 def buyer(request: Request):
-    if not plans.demo_checkout():
+    if not plans.demo_checkout(request.state.account):
         raise HTTPException(404)
     return request.state.account
 
@@ -49,7 +49,7 @@ def get(order: str, account: int = Depends(buyer)):
 
 
 @router.post("/{order}/{decision}")
-def complete(order: str, decision: Literal["pay", "cancel"], account: int = Depends(buyer)):
+def complete(order: str, decision: Literal["pay", "cancel", "fail"], account: int = Depends(buyer)):
     with history_db(registry=True) as db:
         db.execute("BEGIN IMMEDIATE")
         item = receipt(db, order, account)
@@ -59,6 +59,10 @@ def complete(order: str, decision: Literal["pay", "cancel"], account: int = Depe
                 until = max(time.time(), plans.active_until(db, account)) + item["days"] * 86400
             db.execute(
                 "UPDATE demo_orders SET status=?, until=? WHERE id=?",
-                ("paid" if until else "cancelled", until, order),
+                (
+                    "paid" if until else "failed" if decision == "fail" else "cancelled",
+                    until,
+                    order,
+                ),
             )
         return receipt(db, order, account)

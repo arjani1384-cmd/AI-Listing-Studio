@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import admin, checkout, drafts, plans
+from . import admin, checkout, drafts, plans, transfers
 from .auth import configured_public_origin, require_session
 from .auth import router as auth_router
 from .history import router as history_router
@@ -35,6 +35,7 @@ protected = [Depends(require_session)]
 OTHER_QUOTA_REMAINING = "X-Other-Quota-Remaining"
 app.include_router(history_router, dependencies=protected)
 app.include_router(drafts.router, dependencies=protected)
+app.include_router(transfers.router, dependencies=protected)
 
 
 @app.get("/healthz", include_in_schema=False)
@@ -80,7 +81,15 @@ async def validate_image(image: Annotated[UploadFile, File()]):
 
 
 @app.post("/api/studio", dependencies=protected)
-async def studio(request: Request, image: Annotated[UploadFile, File()], cutout: bool = False):
+async def studio(
+    request: Request,
+    image: Annotated[UploadFile | None, File()] = None,
+    cutout: bool = False,
+    image_ref: Annotated[str | None, Form()] = None,
+):
+    image = await run_in_threadpool(
+        transfers.resolve_upload, request.state.account, image, image_ref, required=True
+    )
     data = await image_bytes(image)
 
     def generate():
@@ -130,9 +139,13 @@ async def studio(request: Request, image: Annotated[UploadFile, File()], cutout:
 async def listing(
     request: Request,
     response: Response,
-    image: Annotated[UploadFile, File()],
     details: Annotated[str, Form()],
+    image: Annotated[UploadFile | None, File()] = None,
+    image_ref: Annotated[str | None, Form()] = None,
 ):
+    image = await run_in_threadpool(
+        transfers.resolve_upload, request.state.account, image, image_ref, required=True
+    )
     data = await image_bytes(image)
     try:
         seller = Seller.model_validate_json(details)
